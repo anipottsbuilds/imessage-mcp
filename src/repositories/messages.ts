@@ -543,11 +543,12 @@ function loadRows(input: {
         ELSE 'unknown'
       END`
     : "NULL";
-  const scopeCte = `WITH scoped_messages AS (
+  const scopeCte = (ids?: bigint[]) => `WITH scoped_messages AS (
     SELECT cmj.message_id, ${chatService} AS service_name
     FROM chat_message_join cmj
     JOIN chat c ON c.ROWID = cmj.chat_id
     WHERE cmj.chat_id IN (${placeholders(input.chatIds)})
+    ${ids ? `AND cmj.message_id IN (${placeholders(ids)})` : ""}
     GROUP BY cmj.message_id
   )`;
   const common = `FROM message m
@@ -556,16 +557,27 @@ function loadRows(input: {
     ${request.capabilities.tables.message?.includes("other_handle") ? "LEFT JOIN handle oh ON oh.ROWID = m.other_handle" : ""}
     WHERE ${where.join(" AND ")}`;
   if (!input.aroundId) {
+    let scan = scopeCte();
+    let values = [...bindings, input.limit];
     if (!input.aggregateOnly) {
+      // Rank only IDs once on this read snapshot. Both the size guard and
+      // payload read then operate on the same already-bounded selection.
+      const ids = (request.db
+        .prepare(`${scan} SELECT m.ROWID AS rowid ${common} ORDER BY ${sortDate} DESC, m.ROWID DESC LIMIT ?`)
+        .safeIntegers()
+        .all(...values) as Array<{ rowid: bigint }>).map((row) => row.rowid);
+      if (ids.length === 0) return [];
+      scan = scopeCte(ids);
+      values = [...input.chatIds, ...ids, ...bindings.slice(input.chatIds.length), input.limit];
       assertSelectedSourceBudget(request, [{
-        sql: `${scopeCte} SELECT ${sourceLengthSelect(request)} ${common} ORDER BY ${sortDate} DESC, m.ROWID DESC LIMIT ?`,
-        bindings: [...bindings, input.limit],
+        sql: `${scan} SELECT ${sourceLengthSelect(request)} ${common} ORDER BY ${sortDate} DESC, m.ROWID DESC LIMIT ?`,
+        bindings: values,
       }]);
     }
     const select = input.aggregateOnly ? aggregateSelect(request) : baseSelect(request);
     return validateMessageRows(request.db
-      .prepare(`${scopeCte} SELECT * FROM (SELECT ${select} ${common} ORDER BY ${sortDate} DESC, m.ROWID DESC LIMIT ?) ORDER BY CAST(date AS INTEGER), rowid`)
-      .all(...bindings, input.limit) as MessageRow[]);
+      .prepare(`${scan} SELECT * FROM (SELECT ${select} ${common} ORDER BY ${sortDate} DESC, m.ROWID DESC LIMIT ?) ORDER BY CAST(date AS INTEGER), rowid`)
+      .all(...values) as MessageRow[]);
   }
 
   const center = request.db
@@ -580,21 +592,21 @@ function loadRows(input: {
   if (!input.aggregateOnly) {
     assertSelectedSourceBudget(request, [
       {
-        sql: `${scopeCte} SELECT ${sourceLengthSelect(request)} ${common} AND (${sortDate} < ? OR (${sortDate} = ? AND m.ROWID <= ?)) ORDER BY ${sortDate} DESC, m.ROWID DESC LIMIT ?`,
+        sql: `${scopeCte()} SELECT ${sourceLengthSelect(request)} ${common} AND (${sortDate} < ? OR (${sortDate} = ? AND m.ROWID <= ?)) ORDER BY ${sortDate} DESC, m.ROWID DESC LIMIT ?`,
         bindings: [...bindings, centerDate, centerDate, center.rowid, before + 1],
       },
       {
-        sql: `${scopeCte} SELECT ${sourceLengthSelect(request)} ${common} AND (${sortDate} > ? OR (${sortDate} = ? AND m.ROWID > ?)) ORDER BY ${sortDate}, m.ROWID LIMIT ?`,
+        sql: `${scopeCte()} SELECT ${sourceLengthSelect(request)} ${common} AND (${sortDate} > ? OR (${sortDate} = ? AND m.ROWID > ?)) ORDER BY ${sortDate}, m.ROWID LIMIT ?`,
         bindings: [...bindings, centerDate, centerDate, center.rowid, after],
       },
     ]);
   }
   const select = input.aggregateOnly ? aggregateSelect(request) : baseSelect(request);
   const older = request.db
-    .prepare(`${scopeCte} SELECT ${select} ${common} AND (${sortDate} < ? OR (${sortDate} = ? AND m.ROWID <= ?)) ORDER BY ${sortDate} DESC, m.ROWID DESC LIMIT ?`)
+    .prepare(`${scopeCte()} SELECT ${select} ${common} AND (${sortDate} < ? OR (${sortDate} = ? AND m.ROWID <= ?)) ORDER BY ${sortDate} DESC, m.ROWID DESC LIMIT ?`)
     .all(...bindings, centerDate, centerDate, center.rowid, before + 1) as MessageRow[];
   const newer = request.db
-    .prepare(`${scopeCte} SELECT ${select} ${common} AND (${sortDate} > ? OR (${sortDate} = ? AND m.ROWID > ?)) ORDER BY ${sortDate}, m.ROWID LIMIT ?`)
+    .prepare(`${scopeCte()} SELECT ${select} ${common} AND (${sortDate} > ? OR (${sortDate} = ? AND m.ROWID > ?)) ORDER BY ${sortDate}, m.ROWID LIMIT ?`)
     .all(...bindings, centerDate, centerDate, center.rowid, after) as MessageRow[];
   return validateMessageRows([...older.reverse(), ...newer])
     .sort((a, b) => compareSqliteIntegers(a.date, b.date) || a.rowid - b.rowid);

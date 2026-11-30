@@ -4,6 +4,10 @@ this file follows [keep a changelog](https://keepachangelog.com/en/1.1.0/), and 
 
 ## unreleased
 
+### fixed
+
+- avoid ranking the same conversation timeline twice when loading message previews or pages.
+
 ## 3.4.1
 
 ### fixed
