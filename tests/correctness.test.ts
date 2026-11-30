@@ -795,6 +795,34 @@ describe("2.0 data and query core", () => {
     }
   });
 
+  it("keeps date-filtered previews usable outside oversized messages, and guards selected bodies", async () => {
+    const isolated = createFixture();
+    const db = new Database(isolated.databasePath);
+    db.prepare("UPDATE message SET text=? WHERE ROWID=20").run("fixture-only " + "x".repeat(3 * 1024 * 1024 + 1));
+    db.close();
+    const runtime = new LocalToolRuntime(runtimeConfig({ transport: "stdio", databasePath: isolated.databasePath, contacts: "none" }));
+    try {
+      const filtered = await runtime.call("list_conversations", {
+        contact: "+15550000001", date_from: "2026-03-08", date_to: "2026-03-08", timezone: "UTC", privacy_mode: "full",
+      });
+      expect(filtered.structuredContent).toMatchObject({
+        data: { conversations: [{ chat_id: 1, latest_message: { message_id: 4 } }] },
+      });
+      const unfiltered = await runtime.call("list_conversations", { limit: 1, privacy_mode: "full" });
+      expect(unfiltered.structuredContent).toMatchObject({
+        completeness: "partial",
+        warnings: [{ code: "PARTIAL_PREVIEWS", skipped_count: 1 }],
+        data: { conversations: [{ chat_id: 1 }] },
+      });
+      const data = unfiltered.structuredContent?.data as { conversations: unknown[] };
+      expect(data.conversations[0]).not.toHaveProperty("latest_message");
+      expect(JSON.stringify(unfiltered)).not.toContain("fixture-only");
+    } finally {
+      runtime.close();
+      isolated.cleanup();
+    }
+  });
+
   it("counts an unreadable latest preview without disclosing the read error or dropping its conversation", async () => {
     const isolated = createFixture();
     const runtime = new LocalToolRuntime(runtimeConfig({ transport: "stdio", databasePath: isolated.databasePath, contacts: "none" }));
