@@ -2,7 +2,7 @@
 
 # imessage-mcp
 
-[![npm](https://img.shields.io/npm/v/imessage-mcp?style=flat-square)](https://www.npmjs.com/package/imessage-mcp) [![MCP Registry](https://img.shields.io/badge/MCP_Registry-io.github.anipotts%2Fimessage--mcp-4ade80?style=flat-square)](https://registry.modelcontextprotocol.io/v0/servers?search=imessage-mcp) [![CI](https://img.shields.io/github/actions/workflow/status/anipotts/imessage-mcp/ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/anipotts/imessage-mcp/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
+[![npm](https://img.shields.io/npm/v/imessage-mcp?style=flat-square)](https://www.npmjs.com/package/imessage-mcp) [![MCP Registry](https://img.shields.io/badge/MCP_Registry-io.github.anipottsbuilds%2Fimessage--mcp-4ade80?style=flat-square)](https://registry.modelcontextprotocol.io/v0/servers?search=imessage-mcp) [![CI](https://img.shields.io/github/actions/workflow/status/anipottsbuilds/imessage-mcp/ci.yml?branch=main&style=flat-square&label=ci)](https://github.com/anipottsbuilds/imessage-mcp/actions/workflows/ci.yml) [![License: MIT](https://img.shields.io/badge/license-MIT-blue?style=flat-square)](LICENSE)
 
 Search and read your Messages history from Claude, Codex, Cursor, VS Code, and any other MCP client.
 
@@ -50,14 +50,14 @@ amp mcp add imessage -- npx -y imessage-mcp@latest
 claude mcp add --scope user imessage -- npx -y imessage-mcp@latest
 ```
 
-Or install the plugin: `/plugin marketplace add anipotts/imessage-mcp`, then `/plugin install imessage-mcp@anipotts`.
+Or install the plugin: `/plugin marketplace add anipottsbuilds/imessage-mcp`, then `/plugin install imessage-mcp@anipotts`.
 
 </details>
 
 <details>
 <summary>Claude Desktop</summary>
 
-Download [imessage-mcp.mcpb](https://github.com/anipotts/imessage-mcp/releases/latest/download/imessage-mcp.mcpb) and double-click it, or install **iMessage History** from Settings > Extensions if it is listed there. To update a bundle you installed yourself, download the newest one and double-click it again.
+Download [imessage-mcp.mcpb](https://github.com/anipottsbuilds/imessage-mcp/releases/latest/download/imessage-mcp.mcpb) and double-click it, or install **iMessage History** from Settings > Extensions if it is listed there. To update a bundle you installed yourself, download the newest one and double-click it again.
 
 Then turn on Claude in Full Disk Access and quit and reopen Claude.
 
@@ -179,6 +179,17 @@ Ask in plain words: "catch me up on my texts", "find the message about the dinne
 
 Clients that attach resources can use `imessage://conversations` and `imessage://conversations/{chat_id}`.
 
+## Skills
+
+Clients that support [Skills over MCP](https://skills.extensions.modelcontextprotocol.io/) can discover two read-only workflows. They ship as instructions only, with no commands or scripts.
+
+| skill | what it does |
+| --- | --- |
+| `catch-up` | Rank recent messages that may need your reply or action. |
+| `find-it` | Search for a message, verify its chat and sender, and cite the matching message ID. |
+
+In a [supported interactive Claude Code session](https://code.claude.com/docs/en/mcp#use-skills-from-mcp-servers) on v2.1.331 or newer, type `/imessage:catch-up` or `/imessage:find-it` if your server is named `imessage`. Use your configured server name otherwise. Skills are in beta. If your client doesn't offer them, the tools and prompt menu still work as before. The skills obey the server's existing privacy settings.
+
 ## Tools
 
 | tool | what it does |
@@ -196,7 +207,15 @@ Every tool is read-only and marked `readOnlyHint`. Results use plain ids (`messa
 
 Apple can record the same message in several conversations. Search returns that message once with all canonical `chat_ids` and their `conversations` labels. A single membership also includes `chat_id` and `conversation`; for shared results, pass the relevant id from `chat_ids` to `get_conversation`. Only Apple's explicit lookup evidence combines chat aliases. Shared messages do not combine unrelated conversations.
 
+Pagination cursors are opaque and scoped to the running server. Pass them back unchanged; after a server restart or `DATABASE_CHANGED`, begin that traversal again. Sync cursors retain their separate checkpoint-backed behavior.
+
 Global and contact message counts deduplicate shared records within the requested scope. Conversation timelines and sequence metrics retain each recorded membership, so adding per-conversation counts can exceed the global count. Sync includes `chat_ids` on changes and emits `message_membership_changed` with `previous_chat_ids`; its `changed_at` is null because Apple does not timestamp these joins. Logged memberships describe the change when observed; available text, sender and receipt fields describe current source state. Upgrading the index format rebuilds its cache once and invalidates older sync cursors; start a new sync when it returns `DATABASE_CHANGED`.
+
+Contact names expand to the selected person's addresses. An exact phone number or email scopes only that address, even when Contacts has conflicting labels. `resolve_contact` still reports ambiguous identity; address scoping does not merge people or include their other addresses. For an address-like group title, search with the `conversation_names` scope and use the selected `chat_id`.
+
+Every tool's output schema accepts both its success envelope and the structured error envelope, so strict clients can expose the original reason and recovery hints.
+
+Conversation reads are strict by default. When a body or relationship cannot be recovered completely, the error explains the `allow_partial: true` retry. Partial results retain `completeness`, warnings and each event's `row_status`; inspect these before citing evidence. Narrower dates or `around_message_id` can avoid an unrelated damaged event. Structural failures still fail closed.
 
 ## Configuration
 
@@ -232,6 +251,11 @@ npm run perf  # one-million-message performance gates
 ```
 
 Tests use synthetic data only. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+Dependency PRs use protected auto-merge through a repository-scoped GitHub App, without personal-token renewal. A daily health check detects authentication failures and stalled updates; see [maintenance and recovery](CONTRIBUTING.md#dependency-updates).
+
+- [ ] Retire the unused owner-token copies after the App migration is verified and rollback is no longer needed.
+- [ ] After extended inactivity, verify that GitHub has not disabled scheduled workflows. Dependency merges do not publish a release.
 
 ## License
 

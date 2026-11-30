@@ -1,4 +1,5 @@
 node_modules/
+__pycache__/
 dist/
 dist-mcpb/
 *.tsbuildinfo
@@ -7,3 +8,4 @@ dist-mcpb/
 .claude/
 docs/submissions-guide.md
 scripts/submit-to-directories.mjs
+/.worktrees/

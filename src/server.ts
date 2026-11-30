@@ -11,6 +11,7 @@ import { MAX_CURSOR_LENGTH, MAX_SYNC_CURSOR_LENGTH } from "./references.js";
 import { errorResult } from "./result.js";
 import { LocalToolRuntime } from "./runtime.js";
 import { SERVER_ICONS } from "./icon.js";
+import { workflowSkills } from "./workflow-skills.js";
 
 const packageJson = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
 
@@ -21,9 +22,13 @@ const cursorSchema = z.string().min(1).max(MAX_CURSOR_LENGTH);
 const idSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEGER);
 const syncCursorSchema = z.string().min(1).max(MAX_SYNC_CURSOR_LENGTH);
 const INVALID_ARGUMENTS = Symbol("imessage-mcp-invalid-arguments");
+const pageLimitSchema = z.number().int().min(1).max(200).default(50)
+  .describe("Maximum results per page: 1 to 200. If page.has_more is true, pass the returned page.next_cursor value as cursor in the next call; do not raise the limit above 200.");
 const dateFields = {
-  date_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u).optional(),
-  date_to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u).optional(),
+  date_from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u).optional()
+    .describe("Inclusive first local calendar day, YYYY-MM-DD, interpreted in timezone. Do not pass a timestamp."),
+  date_to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u).optional()
+    .describe("Inclusive last local calendar day, YYYY-MM-DD, interpreted in timezone. Use the requested day without adding a day. Do not pass a timestamp."),
   timezone: z.string().min(1).max(128).optional(),
 };
 const annotations = {
@@ -37,9 +42,8 @@ function recoverInvalidInput<T extends z.ZodType>(schema: T) {
   return schema.catch(() => INVALID_ARGUMENTS as never);
 }
 
-// Output schemas describe successful results only. The SDK skips output
-// validation for `isError` results, which carry the error envelope from
-// result.ts instead of this success envelope.
+// Both success and error envelopes must satisfy the advertised output schema.
+// Some clients validate structured errors even when isError is true.
 //
 // Every field a privacy mode can remove is optional, and every object stays
 // open, because redacted mode drops bodies and aggregate mode drops
@@ -64,8 +68,17 @@ const warningSchema = z.looseObject({
   skipped_count: z.number().optional(),
 });
 
-function successSchema<T extends z.ZodType>(data: T) {
-  return z.looseObject({
+const errorEnvelopeSchema = z.object({
+  api_version: z.literal(API_VERSION),
+  error: z.object({
+    reason: z.string().min(1),
+    message: z.string(),
+    details: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+  }),
+});
+
+function resultSchema<T extends z.ZodType>(data: T) {
+  const success = z.looseObject({
     api_version: z.literal(API_VERSION),
     effective_scope: z.record(z.string(), z.unknown()),
     completeness: completenessSchema,
@@ -73,9 +86,11 @@ function successSchema<T extends z.ZodType>(data: T) {
     page: pageSchema.optional(),
     warnings: z.array(warningSchema).optional(),
   });
+  // Both branches are objects; retain an object root for older MCP clients.
+  return z.union([success, errorEnvelopeSchema]).meta({ type: "object" });
 }
 
-const serverStatusOutput = successSchema(z.looseObject({
+const serverStatusOutput = resultSchema(z.looseObject({
   api_version: z.string(),
   package_version: z.string(),
   privacy_ceiling: privacySchema,
@@ -135,7 +150,7 @@ const contactCandidateSchema = z.looseObject({
   match: z.enum(["exact_handle", "exact_name", "partial_name"]).optional(),
 });
 
-const resolveContactOutput = successSchema(z.looseObject({
+const resolveContactOutput = resultSchema(z.looseObject({
   status: z.enum(["unique", "ambiguous", "not_found", "unavailable"]),
   contact: contactCandidateSchema.optional(),
   candidates: z.array(contactCandidateSchema).optional(),
@@ -149,7 +164,7 @@ const conversationLabelSchema = z.looseObject({
   handle: z.string().optional(),
 });
 
-const listConversationsOutput = successSchema(z.looseObject({
+const listConversationsOutput = resultSchema(z.looseObject({
   conversations: z.array(z.looseObject({
     chat_id: z.number().optional(),
     display_name: z.string().nullable().optional(),
@@ -175,7 +190,7 @@ const listConversationsOutput = successSchema(z.looseObject({
   by_service: countsSchema.optional(),
 }));
 
-const getConversationOutput = successSchema(z.looseObject({
+const getConversationOutput = resultSchema(z.looseObject({
   conversation: conversationLabelSchema.optional(),
   events: z.array(z.looseObject({
     event_type: z.enum([
@@ -233,7 +248,7 @@ const getConversationOutput = successSchema(z.looseObject({
   by_service: countsSchema.optional(),
 }));
 
-const searchMessagesOutput = successSchema(z.looseObject({
+const searchMessagesOutput = resultSchema(z.looseObject({
   total_matches: z.number().optional(),
   results: z.array(z.looseObject({
     message_id: z.number().optional(),
@@ -254,7 +269,7 @@ const searchMessagesOutput = successSchema(z.looseObject({
   by_service: countsSchema.optional(),
 }));
 
-const analyzeCommunicationOutput = successSchema(z.looseObject({
+const analyzeCommunicationOutput = resultSchema(z.looseObject({
   metric: z.enum(["message_count", "response_time", "streaks", "initiation"]),
   formula: z.string(),
   effective_timezone: z.string(),
@@ -267,7 +282,7 @@ const analyzeCommunicationOutput = successSchema(z.looseObject({
   service_partitions: z.array(z.looseObject({ service_family: serviceSchema })),
 }));
 
-const syncMessagesOutput = successSchema(z.looseObject({
+const syncMessagesOutput = resultSchema(z.looseObject({
   changes: z.array(z.looseObject({
     change_type: z.enum([
       "message_created",
@@ -299,7 +314,7 @@ const syncMessagesOutput = successSchema(z.looseObject({
   by_service: countsSchema.optional(),
 }));
 
-const getAttachmentOutput = successSchema(z.looseObject({
+const getAttachmentOutput = resultSchema(z.looseObject({
   attachment_id: z.number(),
   filename: z.string().nullable().optional(),
   mime_type: z.string().nullable().optional(),
@@ -359,10 +374,11 @@ export class ToolRuntime {
 
   async call(tool: string, params: Record<string, unknown>): Promise<CallToolResult> {
     const started = Date.now();
-    let result: CallToolResult;
+    let result: CallToolResult | undefined;
     try {
       const local = this.open();
-      if (tool === "search_messages" && local.search.state().state === "building") {
+      const searchState = tool === "search_messages" ? local.search.state().state : undefined;
+      if (searchState === "building") {
         const ready = await local.search.waitForBuild(BUILD_WAIT_MS);
         if (!ready) {
           const progress = local.search.state().progress ?? 0;
@@ -372,9 +388,15 @@ export class ToolRuntime {
           });
         }
       }
-      const run = this.queue.then(() => local.call(tool, params));
-      this.queue = run.catch(() => undefined);
-      result = await run;
+      // An initial search can arrive before warmup (or with warmup disabled).
+      // Prepare its index outside the shared query queue so cheap metadata
+      // requests can proceed. Cursor reads and all result work stay queued.
+      if (searchState === "cold" && params.cursor === undefined) result = await local.prepareColdSearch(params);
+      if (!result) {
+        const run = this.queue.then(() => local.call(tool, params));
+        this.queue = run.catch(() => undefined);
+        result = await run;
+      }
     } catch (error) {
       const privacy = this.config.privacy_ceiling;
       result = errorResult(tool, error, privacy, this.local?.maskingKey ?? this.fallbackMaskingKey);
@@ -445,13 +467,14 @@ export function registerTools(server: McpServer, runtime: ToolRuntime): void {
       title: "List conversations",
       description: "Find your iMessage, SMS, MMS, and RCS conversations filtered by contact, service, conversation kind, reply state, or date range. Each result includes the latest message and can be ordered newest-first or by who you text most. Feed any chat_id to get_conversation for the full thread. Read-only.",
       inputSchema: recoverInvalidInput(z.object({
-        contact: querySchema.optional(),
+        contact: querySchema.optional()
+          .describe("A name expands to that person's addresses; an exact phone number or email scopes only that address, even when Contacts labels conflict. If a name is ambiguous, call resolve_contact once, select the intended person, and use their exact phone number or email here. Results may include multiple distinct conversations for one person; pass the selected result's chat_id to get_conversation."),
         service_family: serviceSchema.optional(),
         kind: z.enum(["direct", "group"]).optional(),
         replied: z.boolean().optional(),
         order: z.enum(["recent", "most_messages"]).default("recent"),
         ...dateFields,
-        limit: z.number().int().min(1).max(200).default(50),
+        limit: pageLimitSchema,
         cursor: cursorSchema.optional(),
         privacy_mode: privacySchema.optional(),
       }).strict()),
@@ -465,10 +488,12 @@ export function registerTools(server: McpServer, runtime: ToolRuntime): void {
     "get_conversation",
     {
       title: "Get conversation",
-      description: "Read a conversation from your local Apple Messages database by chat_id or by contact or group name, including message edits, tapback reactions, read receipts, replies, group events, and attachment references. Returns the newest events first; pass the cursor for older ones, or around_message_id to open at a search result. Read-only: no messages are sent, edited, or marked read.",
+      description: "Read a conversation from your local Apple Messages database by chat_id or by contact or group name, including message edits, tapback reactions, read receipts, replies, group events, and attachment references. Within each page, events are ordered oldest to newest. The first page contains the newest events unless around_message_id is set. Pass the cursor for older pages, or around_message_id to open at a search result. Read-only: no messages are sent, edited, or marked read.",
       inputSchema: recoverInvalidInput(z.object({
-        chat_id: idSchema.optional(),
-        query: querySchema.optional(),
+        chat_id: idSchema.optional()
+          .describe("Conversation id from list_conversations or search results. Use this to select one conversation when a person has multiple threads. Provide chat_id or query, never both."),
+        query: querySchema.optional()
+          .describe("Contact or group name, phone number, or email. An exact phone number or email scopes only that address. One person can have multiple distinct conversations, even for an exact handle. On ambiguity, use resolve_contact if needed, then list_conversations with the chosen exact handle; pass the selected result's chat_id as chat_id. Prefer chat_id when known. Provide query or chat_id, never both."),
         around_message_id: idSchema.optional(),
         service_family: serviceSchema.optional(),
         event_types: z.array(z.enum([
@@ -480,9 +505,10 @@ export function registerTools(server: McpServer, runtime: ToolRuntime): void {
           "system_change",
         ])).min(1).max(6).refine((types) => new Set(types).size === types.length, "event types must be unique").optional(),
         ...dateFields,
-        limit: z.number().int().min(1).max(200).default(50),
+        limit: pageLimitSchema,
         cursor: cursorSchema.optional(),
-        allow_partial: z.boolean().default(false),
+        allow_partial: z.boolean().default(false)
+          .describe("Strict by default. When an error offers this retry, set true to return readable events with completeness: partial and warnings. Inspect each row_status; a complete row does not make the whole response complete. You can also narrow the dates or read around a search result's message_id."),
         privacy_mode: privacySchema.optional(),
       }).strict().superRefine((value, context) => {
         if ((value.chat_id === undefined) === (value.query === undefined)) {
@@ -516,7 +542,7 @@ export function registerTools(server: McpServer, runtime: ToolRuntime): void {
         from_me: z.boolean().optional()
           .describe("true returns only messages you sent, false only messages you received; omit for both"),
         ...dateFields,
-        limit: z.number().int().min(1).max(200).default(50),
+        limit: pageLimitSchema,
         cursor: cursorSchema.optional(),
         allow_partial: z.boolean().default(false),
         privacy_mode: privacySchema.optional(),
@@ -535,7 +561,8 @@ export function registerTools(server: McpServer, runtime: ToolRuntime): void {
       inputSchema: recoverInvalidInput(z.object({
         metric: z.enum(["message_count", "response_time", "streaks", "initiation"]),
         scope: z.enum(["global", "contact", "conversation"]).default("global"),
-        contact: querySchema.optional(),
+        contact: querySchema.optional()
+          .describe("A name expands to that person's addresses; an exact phone number or email scopes only that address."),
         chat_id: idSchema.optional(),
         session_gap_hours: z.number().positive().max(168).default(8),
         ...dateFields,
@@ -579,7 +606,7 @@ export function registerTools(server: McpServer, runtime: ToolRuntime): void {
       description: "Pull changes to your Messages database since a saved cursor: new messages, edited and unsent messages, deleted messages, conversation membership changes, tapback reactions, and read receipts. Membership changes include previous_chat_ids and chat_ids; shared messages have no singular chat_id. The first call returns no changes, only the cursor to save. Use it to keep an agent session current without re-reading whole conversations. Read-only change feed: nothing is written back.",
       inputSchema: recoverInvalidInput(z.object({
         cursor: syncCursorSchema.optional(),
-        limit: z.number().int().min(1).max(200).default(50),
+        limit: pageLimitSchema,
         allow_partial: z.boolean().default(false),
         privacy_mode: privacySchema.optional(),
       }).strict()),
@@ -686,6 +713,7 @@ export function createMcpServer(runtime: ToolRuntime): McpServer {
   registerTools(server, runtime);
   registerPrompts(server);
   registerResources(server, runtime);
+  workflowSkills.attach(server);
   return server;
 }
 

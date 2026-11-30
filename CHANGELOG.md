@@ -4,6 +4,54 @@ this file follows [keep a changelog](https://keepachangelog.com/en/1.1.0/), and 
 
 ## unreleased
 
+## 3.4.1
+
+### fixed
+
+- keep latest-message previews inside the requested conversation date and service filters, and disclose partial previews without exposing underlying errors.
+- let metadata calls proceed during the first cold search index build and an uncached version lookup.
+- describe chronological conversation pages accurately and consistently handle an unavailable message anchor in the selected conversation.
+- clarify how `find-it` verifies people without sending unsupported search filters. Existing approvals for this skill may prompt again because its instructions changed.
+
+### tests
+
+- explicitly validate response contracts and text fallbacks, prove the index-build overlap, and add synthetic interactive-host workflow goldens.
+
+## 3.4.0
+
+### added
+
+- add the read-only `catch-up` and `find-it` workflows for clients that support Skills over MCP. Existing tools, prompts, privacy modes and transport settings are unchanged.
+
+## 3.3.3
+
+### fixed
+
+- encrypt page cursors so redacted and aggregate results do not expose exact timestamps or row identifiers. restart page traversals after a server restart; checkpoint-backed sync cursors keep their existing behavior.
+- stop and cancel oversized update metadata responses while streaming, before consuming the complete body.
+- use canonical organization URLs for plugin metadata, desktop downloads and support links.
+
+### changed
+
+- migrate CI from retired GitHub macOS 14 runners to macOS 15/26 and run the million-message performance gate on macOS 26. automated macOS 14 coverage is no longer available.
+- verify the exact installed npm artifact with synthetic protocol tests before publication, alongside required desktop bundle checks.
+- allow an explicit older Node binary in the runtime-floor regression test; invalid configured binaries fail rather than silently skip.
+
+## 3.3.2
+
+### changed
+
+- publish Registry metadata as `io.github.anipottsbuilds/imessage-mcp` after the repository move to `anipottsbuilds`. the npm package remains `imessage-mcp`; the old Registry identity and its 3.3.1 release remain available. clients using the old Registry identity must select the new identity to migrate.
+- update package repository and icon links to the organization, and run the verified open-source Gitleaks CLI for organization-compatible secret scanning.
+
+## 3.3.1
+
+### fixed
+
+- structured errors now satisfy every tool's advertised output schema, preserving the original reason and recovery hints in clients that validate errors as well as successes (#79). success and error envelopes remain unchanged.
+- exact phone and email filters select only that address even when Contacts records conflict. name queries still expand a person’s addresses, and identity resolution remains ambiguous when the records disagree.
+- incomplete conversation reads now explain the explicit `allow_partial: true` retry in both text and structured errors. strict reads remain the default; partial results preserve completeness, warnings and per-event status. structural failures still fail closed.
+
 ## 3.3.0
 
 ### changed
