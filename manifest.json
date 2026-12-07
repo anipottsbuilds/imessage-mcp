@@ -74,7 +74,7 @@
     },
     {
       "name": "list_conversations",
-      "description": "Find conversations by contact, service, kind, date or outgoing activity in the selected scope."
+      "description": "Find conversations by contact, service, kind, date or outgoing activity. Outgoing activity spans all services in the conversation during the selected dates."
     },
     {
       "name": "get_attachment",

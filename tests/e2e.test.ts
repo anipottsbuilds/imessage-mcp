@@ -411,6 +411,23 @@ describe("evidence available to message workflows over stdio", () => {
     expect(thread.events).toContainEqual(expect.objectContaining({ message_id: latest, text: expect.stringContaining(wording) }));
   });
 
+  it("reports outgoing activity across services while filtering the latest preview by service", async () => {
+    const database = workflowDatabase("new-ask");
+    const writer = new Database(database);
+    try {
+      // The earlier outgoing row stays iMessage. The only SMS in this chat is incoming.
+      writer.prepare("UPDATE message SET service = 'SMS' WHERE ROWID = 102").run();
+    } finally { writer.close(); }
+    const client = await connectStdio(["--database", database, "--contacts", "none"]);
+    const list = structuredData(await callToolWithContract(client, {
+      name: "list_conversations",
+      arguments: { service_family: "sms", date_from: "2026-11-24", date_to: "2026-11-24", timezone: "UTC" },
+    }));
+    expect(list.conversations).toEqual([expect.objectContaining({
+      chat_id: 11, replied: true, latest_message: expect.objectContaining({ message_id: 102, direction: "incoming" }),
+    })]);
+  });
+
   it("scores actual skill and evidence responses from the synthetic host relay", async () => {
     const runner = path.join(repoRoot, "scripts/workflow-evals.mjs");
     const dir = trackDir(execFileSync(process.execPath, [runner, "prepare", "specific-chat"], { encoding: "utf8" }).trim());

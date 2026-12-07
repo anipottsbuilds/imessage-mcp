@@ -472,7 +472,7 @@ export function registerTools(server: McpServer, runtime: ToolRuntime): void {
           .describe("A name expands to that person's addresses; an exact phone number or email scopes only that address, even when Contacts labels conflict. If a name is ambiguous, call resolve_contact once, select the intended person, and use their exact phone number or email here. Results may include multiple distinct conversations for one person; pass the selected result's chat_id to get_conversation."),
         service_family: serviceSchema.optional(),
         kind: z.enum(["direct", "group"]).optional(),
-        replied: z.boolean().optional().describe("Whether you sent any user message in this conversation within the selected date and service filters. An open request can exist in either case."),
+        replied: z.boolean().optional().describe("Whether you sent a user message in this conversation during the selected dates, across all services. The service filter selects conversations and their latest preview. A newer request can follow an outgoing message."),
         order: z.enum(["recent", "most_messages"]).default("recent"),
         ...dateFields,
         limit: pageLimitSchema,

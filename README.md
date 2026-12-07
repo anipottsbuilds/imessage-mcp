@@ -196,7 +196,7 @@ In a [supported interactive Claude Code session](https://code.claude.com/docs/en
 | --- | --- |
 | `search_messages` | Search by substring, exact text, token, or phrase. Message text by default; conversation names and attachment filenames are opt-in. Filter by service, sent or received, and date |
 | `get_conversation` | Read a conversation by `chat_id` or by a contact or group name, with edits, reactions, receipts, replies, group events, and attachments. The cursor pages to older events |
-| `list_conversations` | List conversations by contact, service, kind, date or outgoing activity. Each preview uses the same scope. `replied` means you sent at least one user message in that scope. |
+| `list_conversations` | List conversations by contact, service, kind, date or outgoing activity. The latest preview observes the service and dates. `replied` means you sent a user message in that conversation during those dates, across all services. |
 | `get_attachment` | Show one attachment from `get_conversation`: images as a JPEG with location and camera metadata removed, text files as text. Needs the `full` privacy mode |
 | `sync_messages` | Pull every change since a cursor: new, edited, unsent, and deleted messages, conversation memberships, reactions, and receipts |
 | `analyze_communication` | Message counts by hour and weekday, response times, streaks, and who starts conversations |
