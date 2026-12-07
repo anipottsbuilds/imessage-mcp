@@ -22,7 +22,7 @@ import { Client, StreamableHTTPClientTransport, type ClientOptions } from "@mode
 import { SKILLS_EXTENSION_ID, SkillsClient } from "@modelcontextprotocol/client/ext/skills";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import Database from "../src/sqlite.js";
-import { appleNanoseconds, createFixture, type Fixture } from "./fixture.js";
+import { addSharedMembership, appleNanoseconds, createFixture, seedCatchUpEvidence, type Fixture } from "./fixture.js";
 import { callToolWithContract } from "./wire-tool-contract.js";
 
 // ---------------------------------------------------------------------------
@@ -232,21 +232,6 @@ async function connectHttp(databasePath: string, clientOptions?: ClientOptions):
   return client;
 }
 
-// Reproduce issue #65 without copying anyone's personal database: one existing
-// message gains a recorded membership in an unrelated conversation. No Apple
-// lookup identifier links those conversations, so they must stay separate.
-function addSharedMembership(databasePath: string): void {
-  const writer = new Database(databasePath);
-  try {
-    writer.exec(`
-      INSERT INTO chat_message_join(chat_id,message_id,message_date,index_state)
-      SELECT 3, ROWID, date, 0 FROM message WHERE ROWID = 1;
-    `);
-  } finally {
-    writer.close();
-  }
-}
-
 function membershipCalls(allowPartial = false): Array<[string, Record<string, unknown>]> {
   return [
     ["server_status", {}],
@@ -375,6 +360,70 @@ describe("server-provided workflow skills", () => {
     expect((await client.listPrompts()).prompts.map(({ name }) => name).sort()).toEqual(["catch_up", "draft_reply", "recap"]);
     expect((await client.listResources()).resources.map(({ uri }) => uri)).toContain("imessage://conversations");
     expect((await client.readResource({ uri: "imessage://conversations" })).contents).toHaveLength(1);
+  });
+});
+
+// These are deterministic evidence checks for workflows. Host/model evaluations
+// use the same archive and score whether the agent finds and uses this evidence.
+describe("workflow evidence baseline", () => {
+  it("find-it can attribute a shared result and verify it in the selected thread", async () => {
+    const fixture = trackFixture(createFixture());
+    addSharedMembership(fixture.databasePath);
+    const client = await connectStdio(["--database", fixture.databasePath, "--contacts", "none"]);
+    const search = structuredData(await callToolWithContract(client, {
+      name: "search_messages",
+      arguments: { query: "hello literal", mode: "phrase" },
+    }));
+    assertSharedSearch(search);
+    expect(search.results).toEqual([expect.objectContaining({
+      message_id: 1,
+      timestamp: "2026-03-08T06:30:00.000Z",
+      sender: expect.objectContaining({ handle: "+15550000001" }),
+    })]);
+
+    const thread = structuredData(await callToolWithContract(client, {
+      name: "get_conversation",
+      arguments: { chat_id: 3, around_message_id: 1 },
+    }));
+    expect(thread.conversation).toEqual(expect.objectContaining({ handle: "unknown@example.test" }));
+    expect(thread.events).toEqual(expect.arrayContaining([expect.objectContaining({
+      message_id: 1,
+      text: "hello literal %_ token café 👨‍👩‍👧‍👦",
+      sender: expect.objectContaining({ handle: "+15550000001" }),
+    })]));
+  });
+
+  it("catch-up can see a new ask in an already-replied chat and a later cancellation", async () => {
+    const fixture = trackFixture(createFixture());
+    seedCatchUpEvidence(fixture.databasePath);
+    const client = await connectStdio(["--database", fixture.databasePath, "--contacts", "none"]);
+    const window = { date_from: "2026-03-11", date_to: "2026-03-11", timezone: "UTC" };
+    const shortlist = structuredData(await callToolWithContract(client, {
+      name: "list_conversations",
+      arguments: { ...window, limit: 10 },
+    }));
+    expect(shortlist.conversations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ chat_id: 1, replied: true, latest_message: expect.objectContaining({ message_id: 102 }) }),
+      expect.objectContaining({ chat_id: 3, latest_message: expect.objectContaining({ message_id: 104 }) }),
+    ]));
+
+    const direct = structuredData(await callToolWithContract(client, {
+      name: "get_conversation",
+      arguments: { ...window, chat_id: 1 },
+    }));
+    expect(direct.events).toEqual([
+      expect.objectContaining({ message_id: 101, direction: "outgoing", text: "I sent the old agenda." }),
+      expect.objectContaining({ message_id: 102, direction: "incoming", text: "Can you send the updated agenda by 5 pm UTC today?" }),
+    ]);
+
+    const cancelled = structuredData(await callToolWithContract(client, {
+      name: "get_conversation",
+      arguments: { ...window, chat_id: 3 },
+    }));
+    expect(cancelled.events).toEqual([
+      expect.objectContaining({ message_id: 103, text: "Can you book the meeting room?" }),
+      expect.objectContaining({ message_id: 104, text: "I booked the meeting room myself. No action needed." }),
+    ]);
   });
 });
 

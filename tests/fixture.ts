@@ -250,6 +250,48 @@ export function createFixture(): Fixture {
   };
 }
 
+// Reproduce issue #65 without copying anyone's personal database: one existing
+// message gains a recorded membership in an unrelated conversation. No Apple
+// lookup identifier links those conversations, so they must stay separate.
+export function addSharedMembership(databasePath: string): void {
+  const writer = new Database(databasePath);
+  try {
+    writer.exec(`
+      INSERT INTO chat_message_join(chat_id,message_id,message_date,index_state)
+      SELECT 3, ROWID, date, 0 FROM message WHERE ROWID = 1;
+    `);
+  } finally {
+    writer.close();
+  }
+}
+
+export function seedCatchUpEvidence(databasePath: string): void {
+  const writer = new Database(databasePath);
+  try {
+    writer.transaction(() => {
+      const message = writer.prepare(
+        "INSERT INTO message(ROWID, guid, text, handle_id, date, is_from_me, service) VALUES (?, ?, ?, ?, ?, ?, ?)",
+      );
+      const membership = writer.prepare(
+        "INSERT INTO chat_message_join(chat_id, message_id, message_date) VALUES (?, ?, ?)",
+      );
+      const rows = [
+        { id: 101, chat: 1, handle: null, service: "iMessage", at: "09:00", text: "I sent the old agenda." },
+        { id: 102, chat: 1, handle: 1, service: "iMessage", at: "10:00", text: "Can you send the updated agenda by 5 pm UTC today?" },
+        { id: 103, chat: 3, handle: 3, service: "SMS", at: "09:30", text: "Can you book the meeting room?" },
+        { id: 104, chat: 3, handle: 3, service: "SMS", at: "10:15", text: "I booked the meeting room myself. No action needed." },
+      ];
+      for (const row of rows) {
+        const date = appleNanoseconds(`2026-03-11T${row.at}:00Z`);
+        message.run(row.id, `workflow-${row.id}`, row.text, row.handle, date, Number(row.handle === null), row.service);
+        membership.run(row.chat, row.id, date);
+      }
+    })();
+  } finally {
+    writer.close();
+  }
+}
+
 export function createMinimalSchemaFixture(): Fixture {
   const fixture = createFixture();
   const db = new Database(fixture.databasePath);
