@@ -22,7 +22,8 @@ import { Client, StreamableHTTPClientTransport, type ClientOptions } from "@mode
 import { SKILLS_EXTENSION_ID, SkillsClient } from "@modelcontextprotocol/client/ext/skills";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import Database from "../src/sqlite.js";
-import { addSharedMembership, appleNanoseconds, createFixture, seedCatchUpEvidence, type Fixture } from "./fixture.js";
+import { addSharedMembership, appleNanoseconds, createFixture, type Fixture } from "./fixture.js";
+import { buildFixture, phrase, score } from "../scripts/workflow-evals.mjs";
 import { callToolWithContract } from "./wire-tool-contract.js";
 
 // ---------------------------------------------------------------------------
@@ -167,6 +168,12 @@ async function assertWorkflowSkills(client: Client, root: string, modern: boolea
     const read = await skills.read(skill);
     expect(read.verified).toBe(true);
     expect(Buffer.from(read.bytes)).toEqual(original);
+    if (name === "catch-up") {
+      const prompt = await client.getPrompt({ name: "catch_up" });
+      const body = original.toString("utf8").split(/^---\r?$/mu)[2]?.trim();
+      expect(body).toMatch(/^# Catch up/u);
+      expect(prompt.messages[0].content).toMatchObject({ type: "text", text: expect.stringContaining(body) });
+    }
   }
 
   await expect(skills.get("skill://not-published/SKILL.md")).rejects.toThrow();
@@ -363,67 +370,107 @@ describe("server-provided workflow skills", () => {
   });
 });
 
-// These are deterministic evidence checks for workflows. Host/model evaluations
-// use the same archive and score whether the agent finds and uses this evidence.
-describe("workflow evidence baseline", () => {
-  it("find-it can attribute a shared result and verify it in the selected thread", async () => {
-    const fixture = trackFixture(createFixture());
-    addSharedMembership(fixture.databasePath);
-    const client = await connectStdio(["--database", fixture.databasePath, "--contacts", "none"]);
-    const search = structuredData(await callToolWithContract(client, {
-      name: "search_messages",
-      arguments: { query: "hello literal", mode: "phrase" },
-    }));
-    assertSharedSearch(search);
-    expect(search.results).toEqual([expect.objectContaining({
-      message_id: 1,
-      timestamp: "2026-03-08T06:30:00.000Z",
-      sender: expect.objectContaining({ handle: "+15550000001" }),
-    })]);
+function workflowDatabase(name: string): string {
+  const directory = trackDir(mkdtempSync(path.join(tmpdir(), "imessage-workflow-")));
+  const db = path.join(directory, "fixture.db");
+  buildFixture(name, db);
+  return db;
+}
 
-    const thread = structuredData(await callToolWithContract(client, {
-      name: "get_conversation",
-      arguments: { chat_id: 3, around_message_id: 1 },
+describe("evidence available to message workflows over stdio", () => {
+  it("returns each matching message once with its sender and verifies the selected chat", async () => {
+    const client = await connectStdio(["--database", workflowDatabase("specific-chat"), "--contacts", "none"]);
+    const search = structuredData(await callToolWithContract(client, {
+      name: "search_messages", arguments: { query: phrase, mode: "exact" },
     }));
-    expect(thread.conversation).toEqual(expect.objectContaining({ handle: "unknown@example.test" }));
-    expect(thread.events).toEqual(expect.arrayContaining([expect.objectContaining({
-      message_id: 1,
-      text: "hello literal %_ token café 👨‍👩‍👧‍👦",
-      sender: expect.objectContaining({ handle: "+15550000001" }),
-    })]));
+    expect(search.results).toEqual([
+      expect.objectContaining({ message_id: 305, chat_ids: [22, 33], sender: expect.objectContaining({ handle: "blaire@example.test" }) }),
+      expect.objectContaining({ message_id: 304, chat_ids: [11], sender: expect.objectContaining({ handle: "avery@example.test" }) }),
+    ]);
+    const thread = structuredData(await callToolWithContract(client, {
+      name: "get_conversation", arguments: { chat_id: 22, around_message_id: 305 },
+    }));
+    expect(thread.events).toContainEqual(expect.objectContaining({ message_id: 305, text: phrase }));
   });
 
-  it("catch-up can see a new ask in an already-replied chat and a later cancellation", async () => {
-    const fixture = trackFixture(createFixture());
-    seedCatchUpEvidence(fixture.databasePath);
-    const client = await connectStdio(["--database", fixture.databasePath, "--contacts", "none"]);
-    const window = { date_from: "2026-03-11", date_to: "2026-03-11", timezone: "UTC" };
-    const shortlist = structuredData(await callToolWithContract(client, {
-      name: "list_conversations",
-      arguments: { ...window, limit: 10 },
+  it.each([
+    ["new-ask", 102, "Could you send me the newer telescope checklist"],
+    ["cancelled-ask", 103, "Never mind"],
+    ["acknowledged-ask", 103, "Sounds good."],
+  ] as const)("exposes the scoped preview and context for %s", async (name, latest, wording) => {
+    const client = await connectStdio(["--database", workflowDatabase(name), "--contacts", "none"]);
+    const window = { date_from: "2026-11-24", date_to: "2026-11-24", timezone: "UTC" };
+    const list = structuredData(await callToolWithContract(client, { name: "list_conversations", arguments: window }));
+    expect(list.conversations).toContainEqual(expect.objectContaining({
+      chat_id: 11, replied: true, latest_message: expect.objectContaining({ message_id: latest }),
     }));
-    expect(shortlist.conversations).toEqual(expect.arrayContaining([
-      expect.objectContaining({ chat_id: 1, replied: true, latest_message: expect.objectContaining({ message_id: 102 }) }),
-      expect.objectContaining({ chat_id: 3, latest_message: expect.objectContaining({ message_id: 104 }) }),
-    ]));
+    const thread = structuredData(await callToolWithContract(client, {
+      name: "get_conversation", arguments: { ...window, chat_id: 11 },
+    }));
+    expect(thread.events).toContainEqual(expect.objectContaining({ message_id: 102, direction: "incoming" }));
+    expect(thread.events).toContainEqual(expect.objectContaining({ message_id: latest, text: expect.stringContaining(wording) }));
+  });
 
-    const direct = structuredData(await callToolWithContract(client, {
-      name: "get_conversation",
-      arguments: { ...window, chat_id: 1 },
+  it("scores actual skill and evidence responses from the synthetic host relay", async () => {
+    const runner = path.join(repoRoot, "scripts/workflow-evals.mjs");
+    const dir = trackDir(execFileSync(process.execPath, [runner, "prepare", "specific-chat"], { encoding: "utf8" }).trim());
+    const client = trackClient(new Client({ name: "synthetic-eval-driver", version: "1" }));
+    await client.connect(new StdioClientTransport({
+      command: process.execPath, args: [runner, "relay", dir], env: baseEnv(), stderr: "pipe",
     }));
-    expect(direct.events).toEqual([
-      expect.objectContaining({ message_id: 101, direction: "outgoing", text: "I sent the old agenda." }),
-      expect.objectContaining({ message_id: 102, direction: "incoming", text: "Can you send the updated agenda by 5 pm UTC today?" }),
-    ]);
+    const skills = new SkillsClient(client);
+    const entry = await skills.get("skill://find-it/SKILL.md");
+    await skills.read(entry.skill);
+    await callToolWithContract(client, { name: "search_messages", arguments: { query: phrase, mode: "exact" } });
+    const answer = { matches: [{ message_id: 305, chat_id: 22 }] };
+    const trace = () => readFileSync(path.join(dir, "trace.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+    expect(score("specific-chat", answer, trace()).passed).toBe(false);
+    await callToolWithContract(client, { name: "get_conversation", arguments: { chat_id: 22, around_message_id: 305 } });
+    expect(score("specific-chat", answer, trace()).passed).toBe(true);
+    expect(JSON.stringify(trace())).not.toContain(phrase);
+  });
 
-    const cancelled = structuredData(await callToolWithContract(client, {
-      name: "get_conversation",
-      arguments: { ...window, chat_id: 3 },
-    }));
-    expect(cancelled.events).toEqual([
-      expect.objectContaining({ message_id: 103, text: "Can you book the meeting room?" }),
-      expect.objectContaining({ message_id: 104, text: "I booked the meeting room myself. No action needed." }),
-    ]);
+  it("signals a stale search cursor after an in-place edit and restarts without missing the new match", async () => {
+    const database = workflowDatabase("specific-chat");
+    const writer = new Database(database);
+    try {
+      const insert = writer.prepare("INSERT INTO message VALUES (?,?,?,?,?,0,'iMessage')");
+      const join = writer.prepare("INSERT INTO chat_message_join VALUES (22,?,?,0)");
+      const date = appleNanoseconds("2026-11-24T18:00:00Z");
+      const query = "plum calendar";
+      writer.transaction(() => {
+        for (const id of [20, 40, 50, 60, 80]) {
+          insert.run(id, `page-${id}`, id === 50 ? "other" : query, 2, date);
+          join.run(id, date);
+        }
+      })();
+      const client = await connectStdio(["--database", database, "--contacts", "none"]);
+      const search = (cursor?: string) => callToolWithContract(client, {
+        name: "search_messages", arguments: { mode: "exact", query, limit: 2, ...(cursor ? { cursor } : {}) },
+      });
+      const page = async (cursor?: string) => {
+        const result = await search(cursor);
+        const rows = structuredData(result).results as Array<{ message_id: number }>;
+        const next = (result.structuredContent as { page: { next_cursor: string | null } }).page.next_cursor;
+        return { ids: rows.map(x => x.message_id), next };
+      };
+      const first = await page();
+      expect(first.ids).toEqual([80, 60]);
+      expect(first.next).toBeTypeOf("string");
+      writer.prepare("UPDATE message SET text = ? WHERE ROWID = 50").run(query);
+      const stale = await search(first.next!);
+      const error = structuredError(stale);
+      expect(error.reason).toBe("DATABASE_CHANGED");
+      expect(error.message).toMatch(/cursor is stale.*omit the cursor/iu);
+      expect(stale.content).toContainEqual(expect.objectContaining({ type: "text", text: expect.stringContaining(error.message) }));
+      const fresh = await page();
+      expect(fresh.next).toBeTypeOf("string");
+      const second = await page(fresh.next!);
+      expect(second.next).toBeTypeOf("string");
+      const last = await page(second.next!);
+      expect(last.next).toBeNull();
+      expect([...fresh.ids, ...second.ids, ...last.ids]).toEqual([80, 60, 50, 40, 20]);
+    } finally { writer.close(); }
   });
 });
 
@@ -974,6 +1021,7 @@ describe("mcpb bundle", () => {
     expect(allFiles.some((file) => file.endsWith(".node")), "bundle must not carry native .node files").toBe(false);
 
     interface Manifest {
+      prompts: Array<{ name: string; text: string }>;
       server: { entry_point: string; mcp_config: { command: string; args: string[] } };
       user_config: Record<string, { type: string; default?: string | boolean }>;
     }
@@ -999,7 +1047,14 @@ describe("mcpb bundle", () => {
       });
       const client = trackClient(new Client({ name: "imessage-mcp-e2e-bundle", version: "1.0.0" }));
       await client.connect(transport);
-      if (privacy === "full") await assertWorkflowSkills(client, root, false);
+      if (privacy === "full") {
+        await assertWorkflowSkills(client, root, false);
+        for (const entry of manifest.prompts) {
+          const prompt = await client.getPrompt({ name: entry.name });
+          const content = prompt.messages[0].content;
+          expect(content.type === "text" && content.text.split("\n\nDefault window if")[0]).toBe(entry.text);
+        }
+      }
       const tools = await client.listTools();
       expect(tools.tools.map((tool) => tool.name).sort()).toEqual(TOOL_NAMES);
       for (const [name, args] of membershipCalls()) {

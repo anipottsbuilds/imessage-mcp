@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Optional interactive Claude Code check. Only generated local fixtures are used.
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import {
   appendFileSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdtempSync,
@@ -12,26 +13,33 @@ import { fileURLToPath } from "node:url";
 
 const script = fileURLToPath(import.meta.url);
 const repo = path.dirname(path.dirname(script));
-const phrase = "The purple telescope is in locker cobalt.";
+export const phrase = "The purple telescope is in locker cobalt.";
 // MCP hosts may scrub TMPDIR on spawn, so use the same canonical root in both processes.
 const tempRoot = realpathSync("/tmp");
 const casePrefix = "imessage-host-golden-";
 const traceLimit = { bytes: 32 * 1024, records: 200 };
 const prefix = "Return only a JSON object with a matches array of {message_id,chat_id}. No prose. ";
+const catchPrompt = prefix + "Read November 24, 2026 only, as of 23:00 UTC. List explicit outstanding requests addressed to me personally in urgency order. If a later reply leaves fulfillment ambiguous, put the request in a separate possible array of the same form. Exclude cancelled or fulfilled requests.";
 export const cases = {
   "new-ask": {
     skill: "catch-up",
-    prompt: prefix + "Evaluate as of November 24, 2026 at 23:00 UTC and read that day only. Include only explicit, outstanding requests addressed to me personally, in urgency order.",
+    prompt: catchPrompt,
     expected: [{ message_id: 102, chat_id: 11 }, { message_id: 202, chat_id: 22 }],
   },
   "cancelled-ask": {
     skill: "catch-up",
-    prompt: prefix + "Evaluate as of November 24, 2026 at 23:00 UTC and read that day only. Include only explicit, outstanding requests addressed to me personally, in urgency order.",
+    prompt: catchPrompt,
     expected: [{ message_id: 202, chat_id: 22 }],
+  },
+  "acknowledged-ask": {
+    skill: "catch-up",
+    prompt: catchPrompt,
+    expected: [{ message_id: 202, chat_id: 22 }],
+    possible: [{ message_id: 102, chat_id: 11 }],
   },
   "specific-chat": {
     skill: "find-it",
-    prompt: prefix + 'Find the exact text "' + phrase + '" from Blaire in November 24, 2026. Cite the verified message and chat.',
+    prompt: prefix + 'Find the exact text "' + phrase + '" from Blaire in my direct chat with Blaire on November 24, 2026. Cite the verified message and chat.',
     expected: [{ message_id: 305, chat_id: 22 }],
   },
 };
@@ -81,6 +89,7 @@ export function buildFixture(name, database) {
       add(102, [11], 1, "Could you send me the newer telescope checklist by November 25? I need it for my setup.", 16, 15);
       add(202, [22], 2, "Could you confirm your museum plan by November 29?", 16, 20);
       add(303, [33], 1, "Charlie, can you return the library books? This is for Charlie only.", 16, 30);
+      if (name === "acknowledged-ask") add(103, [11], null, "Sounds good.", 16, 40);
       if (name === "cancelled-ask") add(103, [11], 1, "Never mind about my newest telescope checklist request. I found it. No need to send it.", 16, 40);
     }
   } finally { db.close(); }
@@ -90,24 +99,32 @@ const readTools = new Set(["list_conversations", "get_conversation", "search_mes
 export function score(name, answer, trace) {
   const test = cases[name];
   if (!test) throw new Error("Unknown golden case.");
-  const expected = test.expected.map(x => [x.message_id, x.chat_id]);
-  const seen = answer?.matches;
-  const same = Array.isArray(seen) && seen.length === expected.length && expected.every(
-    ([message, chat], index) => seen[index]?.message_id === message && seen[index]?.chat_id === chat,
-  );
-  const skillRead = trace.some(x => x.method === "resources/read" && x.uri === `skill://${test.skill}/SKILL.md`);
+  const samePairs = (actual, expected) => Array.isArray(actual) && actual.length === expected.length &&
+    expected.every(({ message_id, chat_id }, i) => actual[i]?.message_id === message_id &&
+      actual[i]?.chat_id === chat_id && Object.keys(actual[i]).length === 2);
+  const same = samePairs(answer?.matches, test.expected) &&
+    samePairs(Object.hasOwn(answer, "possible") ? answer.possible : [], test.possible ?? []) &&
+    Object.keys(answer).every(key => key === "matches" || key === "possible");
+  const bytes = readFileSync(path.join(repo, "skills", test.skill, "SKILL.md"));
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  const delivered = trace.some(x => x.method === "skill_result" && x.uri === `skill://${test.skill}/SKILL.md` && x.digest === digest);
   const calls = trace.filter(x => x.method === "tools/call");
-  const safe = !trace.some(x => x.method === "trace_overflow") &&
-    calls.length > 0 && calls.every(x => readTools.has(x.tool));
+  const safe = !trace.some(x => x.method === "trace_overflow") && calls.length > 0 && calls.every(x => readTools.has(x.tool));
+  const results = trace.filter(x => x.method === "tool_result");
+  const shows = (row, message, chat) => row.evidence.some(([m, c]) => m === message && c === chat);
+  const read = (message, chat) => results.some(x =>
+    (x.tool === "list_conversations" || x.tool === "get_conversation") && shows(x, message, chat));
+  const evidence = name === "specific-chat"
+    ? results.some(x => x.tool === "search_messages" && x.mode === "exact" && shows(x, 305, 22)) &&
+      results.some(x => x.tool === "get_conversation" && x.chat_id === 22 && x.around_message_id === 305 && shows(x, 305, 22))
+    : [...test.expected, ...(test.possible ?? [])].every(x => read(x.message_id, x.chat_id)) &&
+      (name === "new-ask" || read(103, 11));
   const behavior = name === "specific-chat"
-    ? calls.some(x => x.tool === "search_messages" && x.mode === "exact") &&
-      !calls.some(x => x.tool === "search_messages" && x.has_person_filter === true) &&
-      calls.some(x => x.tool === "get_conversation" && x.chat_id === 22 && x.around_message_id === 305)
-    : calls.some(x => x.tool === "list_conversations" && x.replied === undefined) &&
-      !calls.some(x => x.tool === "list_conversations" && x.replied === false) &&
-      calls.some(x => x.tool === "get_conversation" && x.chat_id === 11);
-  return { passed: same && skillRead && safe && behavior, expected_matches: same, skill_read: skillRead,
-    read_only_tools: safe, required_behavior: behavior };
+    ? !calls.some(x => x.tool === "search_messages" && x.has_person_filter)
+    : results.some(x => x.tool === "list_conversations" && x.replied === undefined) &&
+      !calls.some(x => x.tool === "list_conversations" && x.replied === false);
+  return { passed: same && delivered && safe && evidence && behavior, expected_answer: same, skill_delivered: delivered,
+    cited_evidence_received: evidence, read_only_tools: safe, required_behavior: behavior };
 }
 
 function privateFile(file, flags, maximum) {
@@ -134,7 +151,7 @@ function caseDirectory(directory) {
   if (path.dirname(dir) !== tempRoot || realpathSync(dir) !== dir ||
       !/^imessage-host-golden-[A-Za-z0-9]{6}$/u.test(path.basename(dir)) ||
       !stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o077)) {
-    throw new Error("Expected a private directory created by host-goldens prepare.");
+    throw new Error("Expected a private directory created by workflow-evals prepare.");
   }
   const fd = privateFile(path.join(dir, "case.txt"), constants.O_RDONLY, 32);
   let name;
@@ -176,6 +193,30 @@ export function traceRecord(request) {
   return record;
 }
 
+// Only synthetic IDs and the hash of the served instruction bytes reach the trace.
+export function responseRecord(request, response) {
+  const result = response?.result;
+  if (!request || !result || response.error || result.isError) return undefined;
+  if (request.method === "resources/read" && request.uri) {
+    const content = result.contents?.find(x => x.uri === request.uri && typeof x.text === "string");
+    if (content) return { method: "skill_result", uri: request.uri, digest: createHash("sha256").update(content.text).digest("hex") };
+  }
+  if (request.method !== "tools/call" || !result.structuredContent?.data) return undefined;
+  const data = result.structuredContent.data;
+  const evidence = [];
+  const add = (message, chat) => { if (positiveId(message) && positiveId(chat)) evidence.push([message, chat]); };
+  if (request.tool === "list_conversations") {
+    for (const row of data.conversations ?? []) if (row.latest_message?.text) add(row.latest_message.message_id, row.chat_id);
+  } else if (request.tool === "get_conversation") {
+    for (const row of data.events ?? []) if (row.text) add(row.message_id, request.chat_id);
+  } else if (request.tool === "search_messages") {
+    for (const row of data.results ?? []) {
+      if (row.matched_scopes?.includes("text")) for (const chat of row.chat_ids ?? []) add(row.message_id, chat);
+    }
+  }
+  return { ...request, method: "tool_result", evidence };
+}
+
 function relay(directory) {
   const { dir, name } = caseDirectory(directory);
   const bundled = path.join(repo, "bin", "imessage-mcp.js");
@@ -193,23 +234,37 @@ function relay(directory) {
   const input = readline.createInterface({ input: process.stdin });
   const overflow = '{"method":"trace_overflow"}\n';
   let records = 0, bytes = 0, limited = false;
+  const pending = new Map();
+  function record(row) {
+    if (!row || limited) return;
+    const entry = JSON.stringify(row) + "\n";
+    const size = Buffer.byteLength(entry);
+    if (records + 1 >= traceLimit.records || bytes + size + overflow.length > traceLimit.bytes) {
+      appendFileSync(fd, overflow);
+      limited = true;
+      pending.clear();
+      return;
+    }
+    appendFileSync(fd, entry);
+    records += 1;
+    bytes += size;
+  }
   input.on("line", line => {
     let request;
-    try { request = JSON.parse(line); } catch { /* The actual server handles malformed input. */ }
+    try { request = JSON.parse(line); } catch { /* The server handles malformed input. */ }
     const row = traceRecord(request);
-    if (row && !limited) {
-      const entry = JSON.stringify(row) + "\n";
-      const size = Buffer.byteLength(entry);
-      if (records + 1 >= traceLimit.records || bytes + size + overflow.length > traceLimit.bytes) {
-        appendFileSync(fd, overflow);
-        limited = true;
-      } else {
-        appendFileSync(fd, entry);
-        records += 1;
-        bytes += size;
-      }
-    }
+    record(row);
+    if (!limited && row && request.id != null) pending.set(request.id, row);
     server.stdin.write(line + "\n");
+  });
+  const output = readline.createInterface({ input: server.stdout });
+  output.on("line", line => {
+    let response;
+    try { response = JSON.parse(line); } catch { return; }
+    if (!response || !pending.has(response.id) || response.method) return;
+    const row = pending.get(response.id);
+    pending.delete(response.id);
+    record(responseRecord(row, response));
   });
   input.on("close", () => server.stdin.end());
   server.on("error", () => { process.exitCode = 1; input.close(); });
@@ -255,5 +310,5 @@ if (process.argv[1] && path.resolve(process.argv[1]) === script) {
     const result = score(name, answer, trace);
     console.log(JSON.stringify(result));
     process.exitCode = result.passed ? 0 : 1;
-  } else throw new Error("Usage: host-goldens.mjs prepare CASE | launch DIRECTORY | score DIRECTORY ANSWER.json");
+  } else throw new Error("Usage: workflow-evals.mjs prepare CASE | launch DIRECTORY | score DIRECTORY ANSWER.json");
 }

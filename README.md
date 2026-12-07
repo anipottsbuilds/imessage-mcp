@@ -173,9 +173,9 @@ Ask in plain words: "catch me up on my texts", "find the message about the dinne
 
 | prompt | what it does |
 | --- | --- |
-| `catch_up` | Who is waiting on a reply from you, and what they need |
-| `draft_reply` | A reply in your own texting style. You send it; this server cannot. |
-| `recap` | Your week in messages: volume, busiest conversations, anyone still waiting |
+| `catch_up` | Catch up on messages. Rank recent requests with citations and flag uncertain follow-ups. |
+| `draft_reply` | Draft a reply for the conversation you select. The draft is yours to send. |
+| `recap` | Summarize message activity. Get sent and received counts, peak activity and the busiest conversations. |
 
 Clients that attach resources can use `imessage://conversations` and `imessage://conversations/{chat_id}`.
 
@@ -185,8 +185,8 @@ Clients that support [Skills over MCP](https://skills.extensions.modelcontextpro
 
 | skill | what it does |
 | --- | --- |
-| `catch-up` | Rank recent messages that may need your reply or action. |
-| `find-it` | Search for a message, verify its chat and sender, and cite the matching message ID. |
+| `catch-up` | Catch up on messages. Uses the same instructions as the `catch_up` prompt. |
+| `find-it` | Find a message. Verify the sender and cite the message in the relevant chat. |
 
 In a [supported interactive Claude Code session](https://code.claude.com/docs/en/mcp#use-skills-from-mcp-servers) on v2.1.331 or newer, type `/imessage:catch-up` or `/imessage:find-it` if your server is named `imessage`. Use your configured server name otherwise. Skills are in beta. If your client doesn't offer them, the tools and prompt menu still work as before. The skills obey the server's existing privacy settings.
 
@@ -196,7 +196,7 @@ In a [supported interactive Claude Code session](https://code.claude.com/docs/en
 | --- | --- |
 | `search_messages` | Search by substring, exact text, token, or phrase. Message text by default; conversation names and attachment filenames are opt-in. Filter by service, sent or received, and date |
 | `get_conversation` | Read a conversation by `chat_id` or by a contact or group name, with edits, reactions, receipts, replies, group events, and attachments. The cursor pages to older events |
-| `list_conversations` | Find conversations by contact, service, kind, reply state, or date, each with its latest message, newest first or by who you text most |
+| `list_conversations` | List conversations by contact, service, kind, date or outgoing activity. Each preview uses the same scope. `replied` means you sent at least one user message in that scope. |
 | `get_attachment` | Show one attachment from `get_conversation`: images as a JPEG with location and camera metadata removed, text files as text. Needs the `full` privacy mode |
 | `sync_messages` | Pull every change since a cursor: new, edited, unsent, and deleted messages, conversation memberships, reactions, and receipts |
 | `analyze_communication` | Message counts by hour and weekday, response times, streaks, and who starts conversations |
@@ -250,12 +250,9 @@ npm run e2e   # launches the built server over stdio and HTTP
 npm run perf  # one-million-message performance gates
 ```
 
-Tests use synthetic data only. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Tests use synthetic data. For verification and release steps, see [Contributing](CONTRIBUTING.md). For case definitions and host comparisons, see [Workflow evals](docs/workflow-evals.md).
 
 Dependency PRs use protected auto-merge through a repository-scoped GitHub App, without personal-token renewal. A daily health check detects authentication failures and stalled updates; see [maintenance and recovery](CONTRIBUTING.md#dependency-updates).
-
-- [ ] Retire the unused owner-token copies after the App migration is verified and rollback is no longer needed.
-- [ ] After extended inactivity, verify that GitHub has not disabled scheduled workflows. Dependency merges do not publish a release.
 
 ## License
 
