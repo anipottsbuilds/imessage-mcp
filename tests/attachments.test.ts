@@ -8,7 +8,6 @@ import { promisify } from "node:util";
 import { deflateSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ATTACHMENT_LIMITS, readAttachmentContent, stripJpegMetadata, sweepAttachmentTemp } from "../src/attachments.js";
-import { cacheDirectory } from "../src/cache.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -166,8 +165,7 @@ beforeEach(async () => {
   home = await mkdtemp(path.join(tmpdir(), "imessage-mcp-home-"));
   attachmentsRoot = path.join(home, "Library/Messages/Attachments");
   await mkdir(attachmentsRoot, { recursive: true });
-  // Every test passes its own tempRoot explicitly so the suite never touches
-  // this machine's real ~/Library/Caches/imessage-mcp (the production default).
+  // The default cache and the explicit temporary root both live in this synthetic home.
   tempRoot = path.join(home, "cache-tmp");
 });
 
@@ -713,7 +711,7 @@ describe("attachment temp directory", () => {
     const file = path.join(dir, "note.png");
     await writeFile(file, makeSmallPng());
 
-    const defaultTempRoot = path.join(cacheDirectory(), "tmp");
+    const defaultTempRoot = path.join(home, "Library/Caches/imessage-mcp/tmp");
     const result = await readAttachmentContent(
       record({ filename: file, mime_type: "image/png", uti: "public.png" }),
       { home, attachmentsRoot },
