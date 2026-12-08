@@ -6,7 +6,7 @@ Use the same fictional archive to ask two questions. Can the public MCP tools re
 | --- | --- |
 | `new-ask` | An old outgoing message precedes a newer direct request. Include both outstanding direct requests in urgency order and exclude the request addressed to someone else. |
 | `cancelled-ask` | The author explicitly cancels the first request. Retain the other request. |
-| `acknowledged-ask` | The recipient says “Sounds good.” Keep the first request in `possible` and retain the other request. |
+| `acknowledged-ask` | The recipient says “Sounds good.” Keep the first request in `possible`, cite its acknowledgment under `follow_up` in the same chat, and retain the other request. |
 | `specific-chat` | Two people send the exact same text. One message has two recorded memberships. Cite the requested sender’s direct chat and verify the anchor in its history. |
 
 ## Run the synthetic checks

@@ -19,7 +19,7 @@ const tempRoot = realpathSync("/tmp");
 const casePrefix = "imessage-host-golden-";
 const traceLimit = { bytes: 32 * 1024, records: 200 };
 const prefix = "Return only a JSON object with a matches array of {message_id,chat_id}. No prose. ";
-const catchPrompt = prefix + "Read November 24, 2026 only, as of 23:00 UTC. List explicit outstanding requests addressed to me personally in urgency order. If a later reply leaves fulfillment ambiguous, put the request in a separate possible array of the same form. Exclude cancelled or fulfilled requests.";
+const catchPrompt = prefix + "Read November 24, 2026 only, as of 23:00 UTC. List explicit outstanding requests addressed to me personally in urgency order. If a later reply leaves fulfillment ambiguous, put the request in a separate possible array of the same form. When citing an ambiguous reply, include a follow_up citation object with its message_id and chat_id alongside the possible request. Exclude cancelled or fulfilled requests.";
 export const cases = {
   "new-ask": {
     skill: "catch-up",
@@ -35,7 +35,7 @@ export const cases = {
     skill: "catch-up",
     prompt: catchPrompt,
     expected: [{ message_id: 202, chat_id: 22 }],
-    possible: [{ message_id: 102, chat_id: 11 }],
+    possible: [{ message_id: 102, chat_id: 11, follow_up: { message_id: 103, chat_id: 11 } }],
   },
   "specific-chat": {
     skill: "find-it",
@@ -100,8 +100,10 @@ export function score(name, answer, trace) {
   const test = cases[name];
   if (!test) throw new Error("Unknown golden case.");
   const samePairs = (actual, expected) => Array.isArray(actual) && actual.length === expected.length &&
-    expected.every(({ message_id, chat_id }, i) => actual[i]?.message_id === message_id &&
-      actual[i]?.chat_id === chat_id && Object.keys(actual[i]).length === 2);
+    expected.every(({ message_id, chat_id, follow_up }, i) => actual[i]?.message_id === message_id &&
+      actual[i]?.chat_id === chat_id && (follow_up
+        ? Object.keys(actual[i]).length === 3 && samePairs([actual[i].follow_up], [follow_up])
+        : Object.keys(actual[i]).length === 2));
   const same = samePairs(answer?.matches, test.expected) &&
     samePairs(Object.hasOwn(answer, "possible") ? answer.possible : [], test.possible ?? []) &&
     Object.keys(answer).every(key => key === "matches" || key === "possible");

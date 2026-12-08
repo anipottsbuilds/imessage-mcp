@@ -26,7 +26,12 @@ describe("synthetic host eval scoring", () => {
     expect(score("new-ask", { matches: [other, ask] }, trace).passed).toBe(false);
     expect(score("cancelled-ask", { matches: [other] }, trace).passed).toBe(true);
     expect(score("cancelled-ask", { matches: [ask, other] }, trace).passed).toBe(false);
-    expect(score("acknowledged-ask", { matches: [other], possible: [ask] }, trace).passed).toBe(true);
+    const cited = { ...ask, follow_up: pair(103, 11) };
+    expect(score("acknowledged-ask", { matches: [other], possible: [cited] }, trace).passed).toBe(true);
+    for (const missingOrWrong of [ask, { ...ask, follow_up: pair(103, 22) }, { ...ask, follow_up: ask }, { ...cited, chat_id: 22 }]) {
+      expect(score("acknowledged-ask", { matches: [other], possible: [missingOrWrong] }, trace).passed).toBe(false);
+    }
+    expect(score("acknowledged-ask", { matches: [other], possible: [cited] }, trace.slice(0, -1)).passed).toBe(false);
     expect(score("acknowledged-ask", { matches: [other] }, trace).passed).toBe(false);
     expect(score("acknowledged-ask", { matches: [ask, other] }, trace).passed).toBe(false);
     expect(score("cancelled-ask", { matches: [other] }, trace.slice(0, -1)).passed).toBe(false);
