@@ -432,7 +432,7 @@ async function readImage(file: string, sips: string, options: ReadAttachmentOpti
   const edge = Math.min(ATTACHMENT_LIMITS.defaultLongEdge, validatedLongEdge(options.maxLongEdge));
   const longEdge = Math.max(dimensions.width, dimensions.height);
 
-  const tempParent = options.tempRoot ?? path.join(cacheDirectory(), "tmp");
+  const tempParent = options.tempRoot ?? path.join(cacheDirectory(options.home), "tmp");
   let tempDir: string | undefined;
   try {
     await ensureSecureTempRoot(tempParent);

@@ -562,6 +562,6 @@ export function assertFrozenTraversal(frozen: Watermark, current: Watermark): vo
     current.max_retracted_at !== frozen.max_retracted_at ||
     current.max_receipt_at !== frozen.max_receipt_at
   ) {
-    throw new ImessageMcpError("DATABASE_CHANGED", "database changed in a way that cannot preserve this traversal");
+    throw new ImessageMcpError("DATABASE_CHANGED", "the Messages archive changed and this page cursor is stale. Repeat the same request with the same filters and omit the cursor.");
   }
 }

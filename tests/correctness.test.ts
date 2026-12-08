@@ -12,7 +12,7 @@ import { MessageTextDecoder } from "../src/decoder.js";
 import { MAX_CURSOR_LENGTH, MAX_SYNC_CURSOR_LENGTH } from "../src/references.js";
 import { estimateSearchIndexFloor, MemorySearchIndex } from "../src/search-index.js";
 import { LocalToolRuntime } from "../src/runtime.js";
-import { APPLE_EPOCH_UNIX_SECONDS, appleTimestampToIso, compileDateBounds } from "../src/time.js";
+import { APPLE_EPOCH_UNIX_SECONDS, appleTimestampToIso, compileDateBounds, lastSevenLocalDates } from "../src/time.js";
 import { MAX_ATTRIBUTED_BODY_BYTES } from "../src/limits.js";
 import { analyze } from "../src/repositories/analytics.js";
 import { ConversationCatalog, listConversations } from "../src/repositories/conversations.js";
@@ -99,6 +99,12 @@ describe("2.0 data and query core", () => {
   afterAll(() => {
     context.close();
     fixture.cleanup();
+  });
+
+  it("counts seven local dates at a UTC day boundary and across a clock change", () => {
+    expect(lastSevenLocalDates(Date.parse("2026-03-11T02:00:00Z"), "America/New_York")).toEqual({
+      date_from: "2026-03-04", date_to: "2026-03-10", timezone: "America/New_York",
+    });
   });
 
   it("compiles inclusive local dates through the exclusive next midnight across DST", () => {

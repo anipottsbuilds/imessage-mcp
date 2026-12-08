@@ -6,7 +6,7 @@ imessage-mcp is open source software that runs entirely on your Mac. It has no a
 
 ## What it reads
 
-- **Messages history** in the Messages database on your Mac, read-only, when an assistant calls one of its tools: message text, timestamps, handles (phone numbers and email addresses), conversation names, reactions, receipts, and attachment metadata.
+- **Messages history** in the Messages database on your Mac, read-only, to answer tool calls and prepare the local search index: message text, timestamps, handles (phone numbers and email addresses), conversation names, reactions, receipts, and attachment metadata.
 - **Attachment content**, one file at a time, only when an assistant calls `get_attachment` at the `full` privacy mode. Images have location and camera metadata removed before they are returned.
 - **Contact names** from the database Contacts.app keeps on your Mac, when contact names are on (`--contacts live`, the default). They are used only to put names on handles and are never modified.
 
@@ -14,12 +14,13 @@ macOS Full Disk Access, granted by you to the app that runs the server, gates al
 
 ## How it uses that data
 
-Only to answer the tool call that asked for it. The privacy mode you choose (`full`, `redacted`, or `aggregate`) limits what a result can contain. The server cannot send, edit, or delete messages.
+The server can warm the search index after it opens the archive so searches are ready sooner. Set `IMESSAGE_WARM_SEARCH=0` to defer that work until needed. The privacy mode you choose (`full`, `redacted`, or `aggregate`) limits what a result can contain. Aggregate results can still reveal that a narrowly filtered search matched, including a count of one. The server cannot send, edit, or delete messages.
 
 ## Where it is stored
 
 - **Search index.** Built from your messages and cached, encrypted, in `~/Library/Caches/imessage-mcp` so the next start is fast. The key comes from your Messages database itself, so only an app that can already read your messages can open it.
-- **Nothing else.** No logs of your data are kept. Diagnostics contain tool names, durations, and error codes, never queries, names, handles, paths, or message text.
+- **Image conversion.** A private temporary directory under the cache holds image conversion files. The server removes the directory after the call and sweeps old directories left by interrupted conversions.
+- **Diagnostics.** No logs of your data are kept. Diagnostics contain tool names, durations, and error codes, never queries, names, handles, paths, or message text.
 
 ## Who it is shared with
 
