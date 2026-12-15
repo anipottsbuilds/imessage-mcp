@@ -10,12 +10,12 @@ import { registerTools, type ToolRuntime } from "../src/server.js";
 const TOOL_TITLES: Record<string, string> = {
   analyze_communication: "Analyze communication",
   get_attachment: "Get attachment",
-  get_conversation: "Get conversation",
+  get_conversation: "Read conversation history",
   list_conversations: "List conversations",
   resolve_contact: "Resolve contact",
   search_messages: "Search messages",
   server_status: "Server status",
-  sync_messages: "Sync messages",
+  sync_messages: "Read message changes",
 };
 
 const SUCCESS: CallToolResult = {

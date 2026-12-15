@@ -4,6 +4,11 @@ this file follows [keep a changelog](https://keepachangelog.com/en/1.1.0/), and 
 
 ## unreleased
 
+- Share catch-up instructions across the skill, prompt menu and desktop bundle. Use seven local calendar dates by default, cite the relevant chat and message, and distinguish a later acknowledgment from fulfillment. Changes to either published skill can prompt hosts to request approval again.
+- Draft replies for the selected conversation. The recap prompt summarizes activity. Tool titles and descriptions clarify conversation history, outgoing activity and the change feed.
+- Explain how to restart a stale page cursor. Exercise the restart through the public search tool.
+- Rename the contributor workflow guide and runner to `docs/workflow-evals.md` and `scripts/workflow-evals.mjs`. Synthetic host scores now require delivered skill bytes and returned evidence.
+
 ## 3.4.2
 
 ### fixed

@@ -66,6 +66,13 @@ function partsAt(epochMs: number, timezone: string) {
   };
 }
 
+export function lastSevenLocalDates(now = Date.now(), timezone = defaultTimezone()) {
+  const today = partsAt(now, timezone);
+  const format = (date: { year: number; month: number; day: number }) =>
+    new Date(Date.UTC(date.year, date.month - 1, date.day)).toISOString().slice(0, 10);
+  return { date_from: format(addCalendarDays(today, -6)), date_to: format(today), timezone };
+}
+
 function localMidnightUnixSeconds(parts: { year: number; month: number; day: number }, timezone: string): number {
   const target = Date.UTC(parts.year, parts.month - 1, parts.day, 0, 0, 0);
   let candidate = target;

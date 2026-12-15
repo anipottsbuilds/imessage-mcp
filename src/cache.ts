@@ -38,8 +38,8 @@ const PREFIX_BYTES = MAGIC.length + 2 + 4 + SOURCE_HASH_CHARS + 2;
 const SUFFIX_BYTES = SALT_BYTES + NONCE_BYTES + 8;
 const SOURCE_HASH_PATTERN = /^[0-9a-f]{32}$/;
 
-export function cacheDirectory(): string {
-  return path.join(homedir(), "Library/Caches/imessage-mcp");
+export function cacheDirectory(home = homedir()): string {
+  return path.join(home, "Library/Caches/imessage-mcp");
 }
 
 export function sourceHash(canonicalDatabasePath: string): string {

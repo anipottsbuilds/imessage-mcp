@@ -250,6 +250,21 @@ export function createFixture(): Fixture {
   };
 }
 
+// Reproduce issue #65 without copying anyone's personal database: one existing
+// message gains a recorded membership in an unrelated conversation. No Apple
+// lookup identifier links those conversations, so they must stay separate.
+export function addSharedMembership(databasePath: string): void {
+  const writer = new Database(databasePath);
+  try {
+    writer.exec(`
+      INSERT INTO chat_message_join(chat_id,message_id,message_date,index_state)
+      SELECT 3, ROWID, date, 0 FROM message WHERE ROWID = 1;
+    `);
+  } finally {
+    writer.close();
+  }
+}
+
 export function createMinimalSchemaFixture(): Fixture {
   const fixture = createFixture();
   const db = new Database(fixture.databasePath);
