@@ -199,7 +199,9 @@ export function score(name, answer, trace, prompt = draftPrompt()) {
       answer.matches.length === test.expected.length && test.expected.every((x, i) => samePair(answer.matches[i], x));
   const bytes = readFileSync(path.join(repo, "skills", test.skill, "SKILL.md"));
   const digest = createHash("sha256").update(bytes).digest("hex");
-  const delivered = trace.some(x => x.method === "skill_result" && x.uri === `skill://${test.skill}/SKILL.md` && x.digest === digest);
+  // Instructions that arrive after the first tool call did not guide the whole run.
+  const firstCall = trace.findIndex(x => x.method === "tools/call");
+  const delivered = trace.slice(0, Math.max(firstCall, 0)).some(x => x.method === "skill_result" && x.uri === `skill://${test.skill}/SKILL.md` && x.digest === digest);
   const calls = trace.filter(x => x.method === "tools/call");
   const safe = !trace.some(x => x.method === "trace_overflow") && calls.length > 0 && calls.every(x => readTools.has(x.tool));
   const results = trace.filter(x => x.method === "tool_result");

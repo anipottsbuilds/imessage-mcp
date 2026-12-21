@@ -76,6 +76,7 @@ describe("synthetic host eval scoring", () => {
     for (const undelivered of [{ method: "resources/read", uri: "skill://catch-up/SKILL.md" }, { ...trace[0], digest: "different" }])
       expect(passes("new-ask", [ask, other], [undelivered, list, previews])).toBe(false);
     expect(passes("new-ask", [ask, other], [skill("catch-up"), list])).toBe(false);
+    expect(score("new-ask", { requests: [ask, other] }, [list, previews, skill("catch-up")])).toMatchObject({ passed: false, skill_delivered: false });
     expect(score("new-ask", { requests: [ask, other], extra: "unrequested content" }, trace).passed).toBe(false);
     expect(passes("new-ask", [{ ...ask, text: "unrequested content" }, other])).toBe(false);
   });
