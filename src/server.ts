@@ -186,7 +186,8 @@ const listConversationsOutput = resultSchema(z.looseObject({
       attachment_count: z.number().optional(),
     }).optional(),
   })).optional(),
-  conversation_count: z.number().optional(),
+  conversation_count: z.number().optional()
+    .describe("Conversations on this page, not the total. by_kind and by_service count the same page. Follow next_cursor while has_more is true."),
   by_kind: countsSchema.optional(),
   by_service: countsSchema.optional(),
 }));

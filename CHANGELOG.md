@@ -4,10 +4,19 @@ this file follows [keep a changelog](https://keepachangelog.com/en/1.1.0/), and 
 
 ## unreleased
 
+### changed
+
 - Share catch-up instructions across the skill, prompt menu and desktop bundle. Use seven local calendar dates by default, cite the relevant chat and message, and distinguish a later acknowledgment from fulfillment. Read past a preview that can hide an earlier request. Changes to either published skill can prompt hosts to request approval again.
 - Draft replies from a person's only direct chat and name it. Ask before reading a thread when they have several direct chats or appear only in groups. The recap prompt summarizes activity. Tool titles and descriptions clarify conversation history, outgoing activity and the change feed.
 - Explain how to restart a stale page cursor. Exercise the restart through the public search tool.
 - Rename the contributor workflow guide and runner to `docs/workflow-evals.md` and `scripts/workflow-evals.mjs`. Synthetic host scores now require delivered skill bytes and returned evidence. Cases now cover requests hidden behind a later message, the default window and choosing a chat for a draft.
+
+### fixed
+
+- keep an international number apart from a US number with the same ten digits. `+6591234567` no longer matches `+16591234567`. Ten digits without a plus still mean a US number.
+- explain how to read further when a trimmed result was opened around a message, which has no cursor.
+- describe the aggregate `conversation_count` as a count of the current page.
+- find messages whose curly quotes, long dashes or line breaks differ from what was typed. `don't have` now finds “don’t have” in substring and exact searches. The saved search index rebuilds once after this update, and older sync cursors must restart.
 
 ## 3.4.2
 
