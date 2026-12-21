@@ -169,9 +169,13 @@ export class LocalToolRuntime {
       if (smaller.isError) break;
       result = smaller;
     }
+    // A read around a message has no cursor, so point to the next anchor instead.
+    const next = params.around_message_id === undefined
+      ? "pass the cursor for more"
+      : "for more, repeat with around_message_id set to the first or last returned message_id";
     return limit < requested ? withWarning(result, {
       code: "RESULT_TRIMMED",
-      message: `returned ${limit} of the requested ${requested} to stay under ${RESULT_BUDGET_BYTES} bytes; pass the cursor for more`,
+      message: `returned ${limit} of the requested ${requested} to stay under ${RESULT_BUDGET_BYTES} bytes; ${next}`,
     }) : result;
   }
 

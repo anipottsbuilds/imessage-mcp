@@ -995,6 +995,23 @@ describe("2.0 data and query core", () => {
       expect(structured.page?.next_cursor).toBeTruthy();
       const next = await runtime.call("get_conversation", { chat_id: 1, limit: 20, cursor: structured.page?.next_cursor, privacy_mode: "full" });
       expect(next.isError).toBeUndefined();
+
+      const around = async (id: number) => {
+        const read = await runtime.call("get_conversation", { chat_id: 1, around_message_id: id, limit: 100, privacy_mode: "full" });
+        const body = read.structuredContent as {
+          warnings: Array<{ code: string; message: string }>; page: { next_cursor: string | null }; data: { events: Array<{ message_id: number }> };
+        };
+        return { ids: body.data.events.map(x => x.message_id), page: body.page, warning: body.warnings.find(x => x.code === "RESULT_TRIMMED")!.message };
+      };
+      const first = await around(1125);
+      expect(first.page.next_cursor).toBeNull();
+      expect(first.warning).not.toMatch(/pass the cursor/u);
+      expect(first.warning).toMatch(/around_message_id set to the first or last returned message_id/u);
+      const earlier = await around(first.ids[0]);
+      const later = await around(first.ids.at(-1)!);
+      expect(earlier.ids[0]).toBeLessThan(first.ids[0]);
+      expect(later.ids.at(-1)).toBeGreaterThan(first.ids.at(-1)!);
+      expect(earlier.ids).toContain(first.ids[0]);
     } finally {
       runtime.close();
       isolated.cleanup();

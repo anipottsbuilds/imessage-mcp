@@ -7,6 +7,8 @@ this file follows [keep a changelog](https://keepachangelog.com/en/1.1.0/), and 
 ### fixed
 
 - keep an international number apart from a US number with the same ten digits. `+6591234567` no longer matches `+16591234567`. Ten digits without a plus still mean a US number.
+- explain how to read further when a trimmed result was opened around a message, which has no cursor.
+- describe the aggregate `conversation_count` as a count of the current page.
 
 ## 3.4.2
 
