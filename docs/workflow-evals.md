@@ -83,11 +83,34 @@ Passing 18 of 20 means a case met this bar. It does not show 90% reliability: it
 Passing these cases shows only that the prompt handles cases it may have been tuned on. A release also needs a held-out set:
 
 - A maintainer writes and labels 20 synthetic cases before any model runs them, and keeps them from whoever edits the prompt. Different cases show more about new requests than repeats of a few.
-- Run each case 3 times per prompt. A case passes only if all 3 runs pass. At least 16 of 20 cases must pass, and any blocker still blocks the release.
+- Run each case 3 times per prompt. A case passes only if all 3 runs pass. At least 16 of 20 cases must pass, no kind may fail all of its cases, and any blocker still blocks the release. Without the limit per kind, all four allowed failures could be the same kind of request.
 - A prompt that is right 95% of the time passes about 17 cases on average. A bar of 18 would reject it 56% of the time. A bar of 16 rejects it 15% of the time, and still rejects an 80% prompt more than 99% of the time.
 - A held-out case used to change the prompt joins the known cases. Write fresh held-out cases of the same kind before the next release run.
 
-The runner covers only the cases in this guide. It cannot load a private held-out set yet.
+The held-out cases use the same six kinds as the known draft cases, with at least three of each. A pass shows the behavior carries over to new wording, people and chats of those kinds. It says nothing about other kinds of request.
+
+### Write the held-out cases
+
+Keep the file outside any Git checkout. Do not paste it into a chat with whoever edits the prompt.
+
+```sh
+node scripts/workflow-evals.mjs template ~/held-out-cases.json
+node scripts/workflow-evals.mjs check ~/held-out-cases.json
+```
+
+The template has 20 blank cases with a valid layout for each kind. Fill in every empty string, then change the people, times, message counts and extra chats so the cases differ. Fields:
+
+- `person` lists the addresses of the person in the request. Addresses must be fictional: `name@example.test` or `+1` numbers such as `+12125550123`.
+- `target` is the `id` of the chat the draft must come from, or `null` when the right response is a question.
+- `needs_reply` marks the one incoming message in the target chat that the draft must answer.
+
+`check` reports the case number and field of each problem and never repeats the content, so its output is safe to share. When the file is ready it prints a `digest`. Record it before the release run.
+
+```sh
+case_dir=$(node scripts/workflow-evals.mjs prepare h01 ~/held-out-cases.json)
+```
+
+Then use `run` and `score` as for any draft case. Each score includes the case number, kind and `held_out_digest`. A digest that differs from the recorded one means the file changed. `response.txt` can reveal a case, so the maintainer labels it.
 
 The score for skill cases checks answer IDs, order and status, receipt of the expected skill bytes, the allowed tool set, and successful retrieval of the required evidence. A complete preview can establish an item without an extra history call. A clipped preview cannot. For the direct-chat case the host must also receive the anchor in the selected conversation. The trace keeps allowlisted request fields, the instruction digest and synthetic message/chat pairs from successful responses. It omits bodies, search terms and raw protocol IDs. A trace over 200 records or 32 KiB fails closed. The instructions must arrive before the first tool call. Delivery proves the host received them. Use the final answer to judge how it applied them.
 

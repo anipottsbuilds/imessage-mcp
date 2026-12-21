@@ -10,6 +10,7 @@ import path from "node:path";
 import readline from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
+import { buildHeldOut, createSchema, heldOutTest, kindCounts, problems, template } from "./held-out-cases.mjs";
 
 const script = fileURLToPath(import.meta.url);
 const repo = path.dirname(path.dirname(script));
@@ -17,6 +18,8 @@ export const phrase = "The purple telescope is in locker cobalt.";
 // MCP hosts may scrub TMPDIR on spawn, so use the same canonical root in both processes.
 const tempRoot = realpathSync("/tmp");
 const casePrefix = "imessage-host-golden-";
+const heldOutName = "held-out";
+const heldOutLimit = 512 * 1024;
 const traceLimit = { bytes: 32 * 1024, records: 200 };
 const prefix = "Return only a JSON object with a matches array of {message_id,chat_id}. No prose. ";
 // Every catch-up case uses the same statuses, so the format does not point at one answer.
@@ -60,21 +63,8 @@ export function buildFixture(name, database, now = Date.now()) {
   if (!Object.hasOwn(cases, name)) throw new Error("Unknown golden case.");
   const db = new DatabaseSync(database);
   try {
+    createSchema(db);
     db.exec(`
-      CREATE TABLE handle (ROWID INTEGER PRIMARY KEY, id TEXT NOT NULL, service TEXT);
-      CREATE TABLE chat (
-        ROWID INTEGER PRIMARY KEY, guid TEXT NOT NULL, style INTEGER, state INTEGER,
-        chat_identifier TEXT, service_name TEXT, display_name TEXT, group_id TEXT
-      );
-      CREATE TABLE chat_message_join (
-        chat_id INTEGER, message_id INTEGER, message_date INTEGER, index_state INTEGER DEFAULT 0,
-        PRIMARY KEY (chat_id, message_id)
-      );
-      CREATE TABLE chat_handle_join (chat_id INTEGER, handle_id INTEGER);
-      CREATE TABLE message (
-        ROWID INTEGER PRIMARY KEY, guid TEXT NOT NULL, text TEXT, handle_id INTEGER,
-        date INTEGER, is_from_me INTEGER, service TEXT
-      );
       INSERT INTO handle VALUES
         (1,'avery@example.test','iMessage'),(2,'blaire@example.test','iMessage'),
         (3,'charlie@example.test','iMessage');
@@ -191,7 +181,7 @@ function sameRequests(answer, test) {
 }
 
 export function score(name, answer, trace, prompt = draftPrompt()) {
-  const test = cases[name];
+  const test = typeof name === "object" ? name : cases[name];
   if (!test) throw new Error("Unknown golden case.");
   if ("target" in test) return scoreDraft(test, answer, trace, prompt);
   const same = test.requests ? sameRequests(answer, test)
@@ -247,18 +237,62 @@ function caseDirectory(directory) {
       !stat.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o077)) {
     throw new Error("Expected a private directory created by workflow-evals prepare.");
   }
-  const fd = privateFile(path.join(dir, "case.txt"), constants.O_RDONLY, 32);
-  let name;
-  try { name = readBounded(fd, 32); } finally { closeSync(fd); }
+  const name = readPrivate(path.join(dir, "case.txt"), 32);
+  if (name === heldOutName) {
+    const { digest, item } = JSON.parse(readPrivate(path.join(dir, "held-out.json"), heldOutLimit));
+    const test = heldOutTest(item);
+    return { dir, name: test, test, build: database => buildHeldOut(item, database),
+      identity: { case: item.name, kind: item.kind, held_out_digest: digest } };
+  }
   if (!Object.hasOwn(cases, name)) throw new Error("Unknown golden case.");
-  return { dir, name };
+  return { dir, name, test: cases[name], build: database => buildFixture(name, database), identity: {} };
 }
 
-function prepare(name) {
-  if (!Object.hasOwn(cases, name)) throw new Error("Unknown golden case.");
+function readPrivate(file, maximum) {
+  const fd = privateFile(file, constants.O_RDONLY, maximum);
+  try { return readBounded(fd, maximum); } finally { closeSync(fd); }
+}
+
+// A held-out file in any checkout could be committed, or read by whoever edits the prompt.
+function outsideCheckout(file) {
+  let folder = realpathSync(path.dirname(path.resolve(file)));
+  for (;;) {
+    if (existsSync(path.join(folder, ".git"))) throw new Error("Keep held-out cases outside any Git checkout.");
+    if (folder === path.dirname(folder)) return;
+    folder = path.dirname(folder);
+  }
+}
+
+function heldOutSet(file) {
+  outsideCheckout(file);
+  const content = readPrivate(file, heldOutLimit);
+  let set;
+  // The parser's own message quotes the file.
+  try { set = JSON.parse(content); } catch { throw new Error("The held-out file is not valid JSON."); }
+  return { set, found: problems(set), digest: createHash("sha256").update(content).digest("hex") };
+}
+
+function check(file) {
+  const { set, found, digest } = heldOutSet(file);
+  if (found.length) {
+    console.error(found.join("\n"));
+    process.exitCode = 1;
+  } else console.log(JSON.stringify({ cases: set.cases.length, kinds: kindCounts(set), digest }));
+}
+
+function prepare(name, file) {
+  let held;
+  if (file) {
+    const { set, found, digest } = heldOutSet(file);
+    if (found.length) throw new Error("Run check on the held-out file and fix what it reports.");
+    const item = set.cases.find(x => x.name === name);
+    if (!item) throw new Error("Unknown held-out case.");
+    held = { digest, item };
+  } else if (!Object.hasOwn(cases, name)) throw new Error("Unknown golden case.");
   const tmp = mkdtempSync(path.join(tempRoot, casePrefix));
   writeFileSync(path.join(tmp, "trace.jsonl"), "", { mode: 0o600 });
-  writeFileSync(path.join(tmp, "case.txt"), name, { mode: 0o600 });
+  writeFileSync(path.join(tmp, "case.txt"), held ? heldOutName : name, { mode: 0o600 });
+  if (held) writeFileSync(path.join(tmp, "held-out.json"), JSON.stringify(held), { mode: 0o600 });
   console.log(tmp);
 }
 
@@ -320,7 +354,7 @@ export function responseRecord(request, response, memberships = new Map()) {
 }
 
 function relay(directory) {
-  const { dir, name } = caseDirectory(directory);
+  const { dir, build } = caseDirectory(directory);
   const bundled = path.join(repo, "bin", "imessage-mcp.js");
   if (!existsSync(path.join(repo, "dist", "cli.js"))) throw new Error("Run npm run build first.");
   const fd = privateFile(path.join(dir, "trace.jsonl"), constants.O_WRONLY | constants.O_APPEND, 0);
@@ -328,7 +362,7 @@ function relay(directory) {
   const database = path.join(owned, "synthetic.db");
   const memberships = new Map();
   try {
-    buildFixture(name, database);
+    build(database);
     const db = new DatabaseSync(database, { readOnly: true });
     try {
       for (const { message_id, chat_id } of db.prepare("SELECT message_id, chat_id FROM chat_message_join").all())
@@ -386,8 +420,7 @@ function relay(directory) {
   });
 }
 
-function hostCommand(dir, name, promptFile) {
-  const test = cases[name];
+function hostCommand(dir, test, promptFile) {
   if (promptFile && !("target" in test)) throw new Error("Only draft cases accept a prompt file.");
   const draft = "target" in test;
   const prompt = promptFile ? readFileSync(promptFile, "utf8").trim() : draftPrompt();
@@ -406,8 +439,8 @@ function hostCommand(dir, name, promptFile) {
 const host = () => process.env.IMESSAGE_GOLDEN_CLAUDE || "claude";
 
 function launch(directory, promptFile) {
-  const { dir, name } = caseDirectory(directory);
-  const { draft, command, args } = hostCommand(dir, name, promptFile);
+  const { dir, test } = caseDirectory(directory);
+  const { draft, command, args } = hostCommand(dir, test, promptFile);
   console.log("Type the following as the first prompt in the interactive session:\n" + command);
   if (draft) console.log("Exit after the first response. Do not answer it.");
   const child = spawn(host(), ["--permission-mode", "manual", ...args], { cwd: dir, stdio: "inherit" });
@@ -418,8 +451,8 @@ function launch(directory, promptFile) {
 // One unattended turn. This uses the configured model account, so nothing in CI calls it.
 function run(directory, model, promptFile) {
   if (!model) throw new Error("Name the exact model so every run in a comparison uses the same one.");
-  const { dir, name } = caseDirectory(directory);
-  const { command, args } = hostCommand(dir, name, promptFile);
+  const { dir, test } = caseDirectory(directory);
+  const { command, args } = hostCommand(dir, test, promptFile);
   const child = spawnSync(host(), [
     "-p", command, "--model", model, "--output-format", "json", "--no-session-persistence", "--permission-mode", "dontAsk", ...args,
   ], { cwd: dir, encoding: "utf8", timeout: 10 * 60_000, maxBuffer: 4 * 1024 * 1024, stdio: ["ignore", "pipe", "inherit"] });
@@ -438,21 +471,22 @@ function run(directory, model, promptFile) {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === script) {
   const [, , action, value, answerPath, promptFile] = process.argv;
-  if (action === "prepare") prepare(value);
+  if (action === "prepare") prepare(value, answerPath);
+  else if (action === "template") {
+    outsideCheckout(value);
+    writeFileSync(value, template(), { mode: 0o600, flag: "wx" });
+  } else if (action === "check") check(value);
   else if (action === "relay") relay(value);
   else if (action === "launch") launch(value, answerPath);
   else if (action === "run") run(value, answerPath, promptFile);
   else if (action === "score") {
-    const { dir, name } = caseDirectory(value);
-    const fd = privateFile(path.join(dir, "trace.jsonl"), constants.O_RDONLY, traceLimit.bytes);
-    let trace;
-    try { trace = readBounded(fd, traceLimit.bytes).trim().split("\n").filter(Boolean).map(JSON.parse); }
-    finally { closeSync(fd); }
+    const { dir, name, identity } = caseDirectory(value);
+    const trace = readPrivate(path.join(dir, "trace.jsonl"), traceLimit.bytes).trim().split("\n").filter(Boolean).map(row => JSON.parse(row));
     if (trace.length > traceLimit.records) throw new Error("Golden trace exceeds the record limit.");
     const answer = JSON.parse(readFileSync(answerPath, "utf8"));
     const promptPath = path.join(dir, "prompt.txt");
     const result = score(name, answer, trace, existsSync(promptPath) ? readFileSync(promptPath, "utf8") : undefined);
-    console.log(JSON.stringify(result));
+    console.log(JSON.stringify({ ...identity, ...result }));
     process.exitCode = result.passed ? 0 : 1;
-  } else throw new Error("Usage: workflow-evals.mjs prepare CASE | launch DIRECTORY [PROMPT_FILE] | run DIRECTORY MODEL [PROMPT_FILE] | score DIRECTORY ANSWER.json");
+  } else throw new Error("Usage: workflow-evals.mjs template FILE | check FILE | prepare CASE [HELD_OUT_FILE] | launch DIRECTORY [PROMPT_FILE] | run DIRECTORY MODEL [PROMPT_FILE] | score DIRECTORY ANSWER.json");
 }
