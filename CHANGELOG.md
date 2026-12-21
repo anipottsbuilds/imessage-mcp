@@ -4,6 +4,10 @@ this file follows [keep a changelog](https://keepachangelog.com/en/1.1.0/), and 
 
 ## unreleased
 
+### fixed
+
+- find messages whose curly quotes, long dashes or line breaks differ from what was typed. `don't have` now finds “don’t have” in substring and exact searches. The saved search index rebuilds once after this update, and older sync cursors must restart.
+
 ## 3.4.2
 
 ### fixed

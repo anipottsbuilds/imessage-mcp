@@ -111,7 +111,7 @@ interface IndexEstimate {
 const MIB = 1024 * 1024;
 const SOURCE_BATCH_SIZE = 200;
 // Bump when the index tables change shape; older checkpoints are then ignored.
-const INDEX_SCHEMA_VERSION = 2;
+const INDEX_SCHEMA_VERSION = 3;
 const CHECKPOINT_INTERVAL_MS = 5 * 60 * 1000;
 const ROW_STATE_CHUNK = 2_000;
 const BUILD_STEP_MS = 40;
@@ -316,8 +316,15 @@ export function estimateSearchIndexFloor(request: DatabaseRequest): {
   return { rows, body_bytes: bodyBytes, estimated_bytes: rows * ESTIMATED_BYTES_PER_ROW + bodyBytes * 2 };
 }
 
+// Phones store curly quotes and long dashes for what people type as ' " and -.
+// Each replacement maps one grapheme to one character because snippets normalize
+// text one grapheme at a time. Changing this requires a new INDEX_SCHEMA_VERSION.
 function normalize(value: string): string {
-  return value.normalize("NFKC").toLocaleLowerCase("en-US");
+  return value.normalize("NFKC").toLocaleLowerCase("en-US")
+    .replace(/[\u2018-\u201b]/gu, "'")
+    .replace(/[\u201c-\u201f]/gu, '"')
+    .replace(/[\u2010-\u2015\u2212]/gu, "-")
+    .replace(/\r\n|[\t\n\v\f\r\u0085\u2028\u2029]/gu, " ");
 }
 
 function safeFtsPhrase(value: string): string {
