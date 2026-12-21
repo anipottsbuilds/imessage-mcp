@@ -106,7 +106,7 @@
     {
       "name": "draft_reply",
       "description": "Draft a reply in your style for the conversation you choose.",
-      "text": "Draft a reply for the conversation I selected or named. If the target is missing or ambiguous, ask which conversation I mean before reading a thread. Use resolve_contact and list_conversations when needed. Read a short stretch of the chosen thread with get_conversation. Match my outgoing style when examples are visible and preserve what I asked to say. Return one draft for me to send. This server is read-only."
+      "text": "Draft a reply to the person or conversation I named or selected. If I named none, ask who it is for. For a person, call list_conversations with that contact first, using resolve_contact if the name is unclear. If there is exactly one direct chat, use it. If there are several, or only groups, say what you found and ask which to use before reading a thread. If I named a group, find it, and ask only if more than one fits. Open the chosen chat by chat_id with get_conversation and read a short stretch. Do not draft from another chat or its preview. Match my outgoing style when examples are visible and preserve what I asked to say. Do not say I did something or agree to a date unless I told you so. Point out what I need to confirm. Name the chat you used and return one draft for me to send. This server is read-only."
     },
     {
       "name": "recap",

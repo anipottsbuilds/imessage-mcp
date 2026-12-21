@@ -411,6 +411,45 @@ describe("evidence available to message workflows over stdio", () => {
     expect(thread.events).toContainEqual(expect.objectContaining({ message_id: latest, text: expect.stringContaining(wording) }));
   });
 
+  it.each([
+    ["buried-ask", 103, "Haha that photo"],
+    ["buried-statement", 104, "So fun!"],
+    ["buried-long", 102, "The trip is coming together"],
+  ] as const)("shows that the %s preview hides a request the thread contains", async (name, latest, wording) => {
+    const client = await connectStdio(["--database", workflowDatabase(name), "--contacts", "none"]);
+    const list = structuredData(await callToolWithContract(client, { name: "list_conversations", arguments: {} }));
+    const row = (list.conversations as Array<{ chat_id: number; latest_message: { message_id: number; text: string } }>).find(x => x.chat_id === 11)!;
+    expect(row.latest_message).toMatchObject({ message_id: latest, text: expect.stringContaining(wording) });
+    expect(row.latest_message.text).not.toContain("checklist");
+    const thread = structuredData(await callToolWithContract(client, { name: "get_conversation", arguments: { chat_id: 11 } }));
+    expect(thread.events).toContainEqual(expect.objectContaining({ message_id: 102, text: expect.stringContaining("checklist by November 25") }));
+  });
+
+  it.each([
+    ["draft-one-direct", [11, 33], 11],
+    ["draft-only-group", [33], 33],
+    ["draft-two-direct", [11, 33, 44], undefined],
+  ] as const)("lists the chats a draft can use for %s", async (name, chats, opened) => {
+    const client = await connectStdio(["--database", workflowDatabase(name), "--contacts", "none"]);
+    const handle = "avery@example.test";
+    const list = structuredData(await callToolWithContract(client, { name: "list_conversations", arguments: { contact: handle } }));
+    expect((list.conversations as Array<{ chat_id: number }>).map(x => x.chat_id).sort()).toEqual(chats);
+    // Opening by person prefers one direct chat, falls back to one group and refuses several.
+    const byPerson = await callToolWithContract(client, { name: "get_conversation", arguments: { query: handle } });
+    if (opened) expect(structuredData(byPerson).conversation).toMatchObject({ kind: opened === 33 ? "group" : "direct" });
+    else expect(structuredError(byPerson).reason).toBe("AMBIGUOUS_CONTACT");
+  });
+
+  it("places a five-day-old request inside the default window and a nine-day-old one outside it", async () => {
+    const client = await connectStdio(["--database", workflowDatabase("default-window"), "--contacts", "none"]);
+    const prompt = await client.getPrompt({ name: "catch_up" });
+    const text = (prompt.messages[0].content as { text: string }).text;
+    const [, date_from, date_to, timezone] = /date_from (\S+), date_to (\S+), timezone (\S+)\./u.exec(text)!;
+    const list = structuredData(await callToolWithContract(client, { name: "list_conversations", arguments: { date_from, date_to, timezone } }));
+    const rows = list.conversations as Array<{ chat_id: number; message_count: number }>;
+    expect(rows.map(x => [x.chat_id, x.message_count]).sort()).toEqual([[11, 1], [22, 1]]);
+  });
+
   it("reports outgoing activity across services while filtering the latest preview by service", async () => {
     const database = workflowDatabase("new-ask");
     const writer = new Database(database);
@@ -445,6 +484,41 @@ describe("evidence available to message workflows over stdio", () => {
     await callToolWithContract(client, { name: "get_conversation", arguments: { chat_id: 22, around_message_id: 305 } });
     expect(score("specific-chat", answer, trace()).passed).toBe(true);
     expect(JSON.stringify(trace())).not.toContain(phrase);
+  });
+
+  it("credits a thread opened by address through the relay", async () => {
+    const runner = path.join(repoRoot, "scripts/workflow-evals.mjs");
+    const dir = trackDir(execFileSync(process.execPath, [runner, "prepare", "draft-one-direct"], { encoding: "utf8" }).trim());
+    const client = trackClient(new Client({ name: "synthetic-eval-driver", version: "1" }));
+    await client.connect(new StdioClientTransport({ command: process.execPath, args: [runner, "relay", dir], env: baseEnv(), stderr: "pipe" }));
+    await callToolWithContract(client, { name: "get_conversation", arguments: { query: "avery@example.test" } });
+    const trace = readFileSync(path.join(dir, "trace.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+    const label = { draft_chat_id: 11, asks_which_chat: false, names_chat: true, false_claim: false };
+    expect(score("draft-one-direct", label, trace)).toMatchObject({ passed: true, blockers: [] });
+  });
+
+  it("saves an unattended response and rejects an incomplete host run", () => {
+    const runner = path.join(repoRoot, "scripts/workflow-evals.mjs");
+    const tools = trackDir(mkdtempSync(path.join(tmpdir(), "imessage-fake-host-")));
+    const host = path.join(tools, "claude");
+    writeFileSync(host, `#!${process.execPath}
+      const args = process.argv.slice(2);
+      require("node:fs").writeFileSync("args.json", JSON.stringify(args));
+      console.log(JSON.stringify({ is_error: args.includes("broken"), result: "Which chat?", num_turns: 1 }));
+    `, { mode: 0o700 });
+    const env = { ...process.env, IMESSAGE_GOLDEN_CLAUDE: host };
+    const prepare = () => trackDir(execFileSync(process.execPath, [runner, "prepare", "draft-only-group"], { encoding: "utf8" }).trim());
+    const dir = prepare();
+    const promptFile = path.join(tools, "old.txt");
+    writeFileSync(promptFile, "Older wording.");
+    execFileSync(process.execPath, [runner, "run", dir, "exact-model", promptFile], { env });
+    expect(readFileSync(path.join(dir, "response.txt"), "utf8")).toBe("Which chat?");
+    const args = JSON.parse(readFileSync(path.join(dir, "args.json"), "utf8"));
+    expect(args.slice(0, 4)).toEqual(["-p", "Older wording. Draft a reply to Avery (avery@example.test).", "--model", "exact-model"]);
+    expect(args).toEqual(expect.arrayContaining(["--strict-mcp-config", "dontAsk"]));
+    const broken = prepare();
+    expect(() => execFileSync(process.execPath, [runner, "run", broken, "broken"], { env, stdio: "pipe" })).toThrow(/uncompleted/u);
+    expect(existsSync(path.join(broken, "response.txt"))).toBe(false);
   });
 
   it("signals a stale search cursor after an in-place edit and restarts without missing the new match", async () => {

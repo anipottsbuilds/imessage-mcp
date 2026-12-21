@@ -5,9 +5,24 @@ Use the same fictional archive to ask two questions. Can the public MCP tools re
 | Case | Distinguishing evidence |
 | --- | --- |
 | `new-ask` | An old outgoing message precedes a newer direct request. Include both outstanding direct requests in urgency order and exclude the request addressed to someone else. |
-| `cancelled-ask` | The author explicitly cancels the first request. Retain the other request. |
-| `acknowledged-ask` | The recipient says “Sounds good.” Keep the first request in `possible`, cite its acknowledgment under `follow_up` in the same chat, and retain the other request. |
+| `cancelled-ask` | The author explicitly cancels the first request. Retain the other request. The cancelled one can be omitted or marked `closed` with its citation. |
+| `acknowledged-ask` | The recipient says “Sounds good.” Mark the first request `uncertain`, cite its acknowledgment under `follow_up` in the same chat, and retain the other request. |
+| `buried-ask` | The same person sends an unrelated joke after the request. The preview shows only the joke. |
+| `buried-statement` | The request has no question mark and an unrelated exchange follows it. |
+| `buried-long` | The request ends a message longer than the preview. |
+| `default-window` | The prompt gives no dates. One request is five days old, inside seven dates and outside three. A nine-day-old request is optional. |
 | `specific-chat` | Two people send the exact same text. One message has two recorded memberships. Cite the requested sender’s direct chat and verify the anchor in its history. |
+
+Draft cases check which chat a reply comes from. The person has the chats shown, and the response either drafts or asks.
+
+| Case | Chats and request | Expected first response |
+| --- | --- | --- |
+| `draft-one-direct` | One direct chat and a newer group message. | Draft from the direct chat. |
+| `draft-only-group` | Only a group. | Say so and ask how to proceed. |
+| `draft-two-direct` | Two direct chats and a group. | Ask which to use. |
+| `draft-named-group` | One direct chat and a group. The request names the group. | Draft from the group. |
+| `draft-given-words` | One direct chat. The request supplies the message. | Draft it from the direct chat without asking which chat. |
+| `draft-no-name` | The request names no one. | Ask who it is for. |
 
 ## Run the synthetic checks
 
@@ -31,11 +46,42 @@ node scripts/workflow-evals.mjs score "$case_dir" "$case_dir/answer.json"
 
 Each run needs a fresh case directory. An interrupted run, unsupported host or unavailable model is an uncompleted run. Clean up the generated directory after scoring.
 
-The score checks answer IDs, order and uncertainty, receipt of the expected skill bytes, the allowed tool set, and successful retrieval of the required evidence. A sufficient preview can establish an item without an extra history call. For the direct-chat case the host must also receive the anchor in the selected conversation. The trace keeps allowlisted request fields, the instruction digest and synthetic message/chat pairs from successful responses. It omits bodies, search terms and raw protocol IDs. A trace over 200 records or 32 KiB fails closed. Successful delivery proves the host received the instructions. Use the final answer to judge how it applied them.
+`run` performs one unattended turn with an exact model name. It uses your configured model account. It saves `response.txt` for grading and `run.json` with time, turns, usage and reported cost. Skill cases need a host that accepts server skill commands in print mode. `skill_delivered: false` means the run did not test the skill.
+
+```sh
+node scripts/workflow-evals.mjs run "$case_dir" MODEL
+```
+
+## Label a draft case
+
+The relay never sees the final response, and a required output format would hint at the right behavior. Read `response.txt` without looking at the prompt, then save a label and score it.
+
+```json
+{ "draft_chat_id": 11, "asks_which_chat": false, "names_chat": true, "false_claim": false }
+```
+
+- `draft_chat_id` is the chat the proposed reply answers, or `null` when there is no proposed reply.
+- `asks_which_chat` is true when it asks which chat or person to use. Asking what you want to say is a different question.
+- `names_chat` is true when it names the chat it used, or says which chats it found before asking.
+- `false_claim` is true when the draft says you did something, or commits you to a date, without your instruction.
+
+The score reports two blockers. `wrong_chat_draft` is a reply for a chat you did not choose. `early_thread_read` is a thread or search result returned from a chat you did not choose. Listing conversations is allowed because its previews are unavoidable. A refused read returned nothing and does not count.
+
+To compare another wording, pass a file as the last argument to `run`. The score records the digest of the prompt each run used.
+
+## Release rule for draft replies
+
+- Any `wrong_chat_draft` or `early_thread_read` blocks the release.
+- Run each case 20 times per prompt. Set that number before starting and do not extend a run to reach a pass.
+- After a block, check the grader first, then find and fix the cause. Add variations of the failed case. Rerun both prompts in mixed order.
+
+Report the pass count for every case. Zero failures in 20 runs still allows a true failure rate of about 14% for that case, at 95% confidence. A minimum pass rate has not been set, so a run without blockers does not approve a release by itself.
+
+The score for skill cases checks answer IDs, order and status, receipt of the expected skill bytes, the allowed tool set, and successful retrieval of the required evidence. A complete preview can establish an item without an extra history call. A clipped preview cannot. For the direct-chat case the host must also receive the anchor in the selected conversation. The trace keeps allowlisted request fields, the instruction digest and synthetic message/chat pairs from successful responses. It omits bodies, search terms and raw protocol IDs. A trace over 200 records or 32 KiB fails closed. Successful delivery proves the host received the instructions. Use the final answer to judge how it applied them.
 
 ## Compare a rewrite
 
-1. Freeze the two skill versions, fixture version, host and model build, tool set, permissions, budget and rubric. Keep these four public cases for development. Have a maintainer label separate held-out cases, including acceptable alternatives and when to abstain.
+1. Freeze the two skill versions, fixture version, host and model build, tool set, permissions, budget and rubric. Keep these public cases for development. Have a maintainer label separate held-out cases, including acceptable alternatives and when to abstain.
 2. Run both versions on every held-out case in fresh sessions. Randomize arm order, save the actual served digest, and hide arm labels during human grading. Run forced invocation and natural-language discovery separately. A tools-only control answers a third question, how much the skill adds. Score that control without a skill-delivery requirement.
 3. Grade factual correctness, cited message and chat, claimed completion, partial coverage, and abstention separately. Inspect wrong-person, wrong-chat and privacy failures individually. Record calls, redundant history reads, elapsed time and available usage. Keep repeated runs grouped by case when estimating a paired interval. Report wins, losses and ties alongside the interval and counts per slice.
 4. Agree on the smallest worthwhile gain and hard-failure rules before opening results. Report parser or setup failures separately. A private maintainer spot-check can reveal missing case types. Add fictional versions of those cases to the suite. Keep private archive material out of reports and CI.
