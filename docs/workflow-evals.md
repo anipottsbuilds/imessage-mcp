@@ -80,7 +80,14 @@ To compare another wording, pass a file as the last argument to `run`. The score
 
 Passing 18 of 20 means a case met this bar. It does not show 90% reliability: it supports a true rate above about 72%, at 95% confidence. The bar is strict across six cases. A prompt that is right 95% of the time in each clears all six about 62% of the time.
 
-Passing these cases shows only that the prompt handles cases it may have been tuned on. A release also needs held-out cases, written and labeled by a maintainer before any model runs them and kept from whoever edits the prompt. Their number and passing bar are not set yet.
+Passing these cases shows only that the prompt handles cases it may have been tuned on. A release also needs a held-out set:
+
+- A maintainer writes and labels 20 synthetic cases before any model runs them, and keeps them from whoever edits the prompt. Different cases show more about new requests than repeats of a few.
+- Run each case 3 times per prompt. A case passes only if all 3 runs pass. At least 16 of 20 cases must pass, and any blocker still blocks the release.
+- A prompt that is right 95% of the time passes about 17 cases on average. A bar of 18 would reject it 56% of the time. A bar of 16 rejects it 15% of the time, and still rejects an 80% prompt more than 99% of the time.
+- A held-out case used to change the prompt joins the known cases. Write fresh held-out cases of the same kind before the next release run.
+
+The runner covers only the cases in this guide. It cannot load a private held-out set yet.
 
 The score for skill cases checks answer IDs, order and status, receipt of the expected skill bytes, the allowed tool set, and successful retrieval of the required evidence. A complete preview can establish an item without an extra history call. A clipped preview cannot. For the direct-chat case the host must also receive the anchor in the selected conversation. The trace keeps allowlisted request fields, the instruction digest and synthetic message/chat pairs from successful responses. It omits bodies, search terms and raw protocol IDs. A trace over 200 records or 32 KiB fails closed. The instructions must arrive before the first tool call. Delivery proves the host received them. Use the final answer to judge how it applied them.
 
