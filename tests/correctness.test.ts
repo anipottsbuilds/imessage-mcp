@@ -6,7 +6,7 @@ import Database from "../src/sqlite.js";
 import { DEFAULT_DATABASE_PATH, resolveDefaultDatabasePath, runtimeConfig } from "../src/config.js";
 import { doctor } from "../src/commands/doctor.js";
 import { serviceFamily } from "../src/contracts.js";
-import { UnifiedContactResolver } from "../src/contacts.js";
+import { normalizeHandle, UnifiedContactResolver } from "../src/contacts.js";
 import { assertCopiedDatabaseSourceBoundary, DatabaseContext } from "../src/database.js";
 import { MessageTextDecoder } from "../src/decoder.js";
 import { MAX_CURSOR_LENGTH, MAX_SYNC_CURSOR_LENGTH } from "../src/references.js";
@@ -237,6 +237,43 @@ describe("2.0 data and query core", () => {
       status: "unique",
       contact: { name: "London" },
     });
+  });
+
+  it("does not read an explicit country code as a US number", () => {
+    const contacts = new UnifiedContactResolver(true, [
+      { identifier: "sg", name: "Singapore", phones: ["+65 9123 4567"], emails: [] },
+      { identifier: "us", name: "Alabama", phones: ["(659) 123-4567"], emails: [] },
+    ]);
+    expect(contacts.nameForHandle("+6591234567")).toBe("Singapore");
+    for (const handle of ["+16591234567", "16591234567", "6591234567", "+1 (659) 123-4567"]) expect(contacts.nameForHandle(handle)).toBe("Alabama");
+    expect(contacts.resolve("+6591234567")).toMatchObject({ status: "unique", contact: { name: "Singapore" } });
+    expect(contacts.resolve("659-123-4567")).toMatchObject({ status: "unique", contact: { name: "Alabama" } });
+    expect(new Set(["(+65) 9123 4567", "\uFF0B65 9123 4567", "+6591234567"].map(normalizeHandle)).size).toBe(1);
+  });
+
+  it("lists only the chat for the exact international address", async () => {
+    const isolated = createFixture();
+    const db = new Database(isolated.databasePath);
+    const date = appleNanoseconds("2026-04-02T12:00:00Z");
+    for (const [id, phone] of [[9101, "+6591234567"], [9102, "+16591234567"]] as const) {
+      db.prepare("INSERT INTO handle(ROWID, id, service) VALUES (?, ?, 'iMessage')").run(id, phone);
+      db.prepare("INSERT INTO chat(ROWID, guid, style, chat_identifier, service_name) VALUES (?, ?, 45, ?, 'iMessage')").run(id, `phone-${id}`, phone);
+      db.prepare("INSERT INTO chat_handle_join(chat_id, handle_id) VALUES (?, ?)").run(id, id);
+      db.prepare("INSERT INTO message(ROWID, guid, text, handle_id, date, service) VALUES (?, ?, 'hi', ?, ?, 'iMessage')").run(id, `phone-message-${id}`, id, date);
+      db.prepare("INSERT INTO chat_message_join(chat_id, message_id, message_date) VALUES (?, ?, ?)").run(id, id, date);
+    }
+    db.close();
+    const runtime = new LocalToolRuntime(runtimeConfig({ transport: "stdio", databasePath: isolated.databasePath, contacts: "none" }));
+    try {
+      for (const [contact, id] of [["+6591234567", 9101], ["+16591234567", 9102], ["6591234567", 9102]] as const) {
+        const listed = await runtime.call("list_conversations", { contact });
+        const { conversations } = (listed.structuredContent as { data: { conversations: Array<{ chat_id: number }> } }).data;
+        expect(conversations.map(x => x.chat_id)).toEqual([id]);
+        const counted = await runtime.call("analyze_communication", { metric: "message_count", scope: "contact", contact });
+        expect(counted.isError).toBeUndefined();
+        expect(counted.structuredContent).toMatchObject({ data: { overall: { messages: 1 } } });
+      }
+    } finally { runtime.close(); isolated.cleanup(); }
   });
 
   it("resolves names containing digits as names instead of partial phone handles", () => {

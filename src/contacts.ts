@@ -61,7 +61,9 @@ export function normalizeHandle(value: string): string {
   const cleaned = value.normalize("NFKC").trim();
   if (cleaned.includes("@")) return `email:${cleaned.toLocaleLowerCase("en-US")}`;
   const digits = cleaned.replace(/\D/gu, "");
-  if (digits.length === 10 || (digits.length === 11 && digits.startsWith("1"))) {
+  // A leading plus states the country code. Ten digits without one are read as a US number.
+  const international = /^[\s(]*\+/u.test(cleaned);
+  if ((digits.length === 10 && !international) || (digits.length === 11 && digits.startsWith("1"))) {
     return `phone:us:${digits.slice(-10)}`;
   }
   if (digits) return `phone:${digits}`;
