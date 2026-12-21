@@ -106,7 +106,7 @@ describe.skipIf(!sqliteCheckpointAvailable())("encrypted index checkpoint", () =
     expect(second.onBuild).toHaveBeenCalledTimes(1);
   });
 
-  it("rebuilds an old-format checkpoint and rejects a cursor for its previous log", async () => {
+  it.each([1, 2])("rebuilds a version %i checkpoint and rejects a cursor for its previous log", async (schemaVersion) => {
     const context = new DatabaseContext(fixture.databasePath, "copy");
     const source = context.request();
     const old = new Database(":memory:");
@@ -115,7 +115,7 @@ describe.skipIf(!sqliteCheckpointAvailable())("encrypted index checkpoint", () =
       const key = sourceHash(context.canonicalPath);
       writeCacheFile({
         path: path.join(cacheDirectory, `${key}.index`), plaintext: old.serialize(),
-        source: source.db, schemaVersion: 1, sourceHash: key,
+        source: source.db, schemaVersion, sourceHash: key,
       });
     } finally {
       old.close();
