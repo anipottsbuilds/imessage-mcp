@@ -2,6 +2,7 @@ import type { CallToolResult } from "@modelcontextprotocol/server";
 import { API_VERSION, type Completeness, type PageInfo, type PrivacyMode, type SuccessEnvelope, type Warning } from "./contracts.js";
 import { asImessageMcpError, ImessageMcpError } from "./errors.js";
 import { applyPrivacy, assertNoForbiddenFields } from "./privacy.js";
+import { withLocalTimestamps } from "./time.js";
 
 const MAX_MCP_RESULT_BYTES = 4 * 1024 * 1024 - 4096;
 
@@ -79,7 +80,10 @@ export function successResult(input: {
   page?: PageInfo;
   warnings?: Warning[];
 }): CallToolResult {
-  const projected = input.privacy === "aggregate" ? aggregateProjection(input.tool, input.data) : input.data;
+  // Redaction keeps only the calendar day, so times must be local before it runs.
+  const { timezone } = input.effectiveScope;
+  const data = typeof timezone === "string" ? withLocalTimestamps(input.data, timezone) : input.data;
+  const projected = input.privacy === "aggregate" ? aggregateProjection(input.tool, data) : data;
   const envelope: SuccessEnvelope = {
     api_version: API_VERSION,
     effective_scope: input.effectiveScope,

@@ -207,6 +207,8 @@ Every tool is read-only and marked `readOnlyHint`. Results use plain ids (`messa
 
 Apple can record the same message in several conversations. Search returns that message once with all canonical `chat_ids` and their `conversations` labels. A single membership also includes `chat_id` and `conversation`; for shared results, pass the relevant id from `chat_ids` to `get_conversation`. Only Apple's explicit lookup evidence combines chat aliases. Shared messages do not combine unrelated conversations.
 
+Times are local with a UTC offset, such as `2026-11-24T21:30:00-05:00`. They use the call's `timezone`, or this Mac's time zone by default, which can differ from where you were when a message was sent. Events within a conversation page are already in time order. To compare times from separate calls, parse them; sorting them as text is wrong when clocks change.
+
 Pagination cursors are opaque and scoped to the running server. Pass them back unchanged; after a server restart or `DATABASE_CHANGED`, begin that traversal again. Sync cursors retain their separate checkpoint-backed behavior.
 
 Global and contact message counts deduplicate shared records within the requested scope. Conversation timelines and sequence metrics retain each recorded membership, so adding per-conversation counts can exceed the global count. Sync includes `chat_ids` on changes and emits `message_membership_changed` with `previous_chat_ids`; its `changed_at` is null because Apple does not timestamp these joins. Logged memberships describe the change when observed; available text, sender and receipt fields describe current source state. Upgrading the index format rebuilds its cache once and invalidates older sync cursors; start a new sync when it returns `DATABASE_CHANGED`.
