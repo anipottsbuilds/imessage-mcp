@@ -4,6 +4,10 @@ this file follows [keep a changelog](https://keepachangelog.com/en/1.1.0/), and 
 
 ## unreleased
 
+### changed
+
+- return times in the call's `timezone`, or this Mac's by default, with a UTC offset: `2026-11-24T21:30:00-05:00` instead of `2026-11-25T02:30:00.000Z`. Evening messages now carry the same date the filters use, including in redacted mode. Code that expects a trailing `Z` or sorts times as text must parse them instead.
+
 ### fixed
 
 - keep an international number apart from a US number with the same ten digits. `+6591234567` no longer matches `+16591234567`. Ten digits without a plus still mean a US number.
