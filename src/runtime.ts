@@ -29,7 +29,7 @@ import { readAttachmentContent } from "./attachments.js";
 import { decodeCursor, encodeCursor, MAX_SYNC_CURSOR_LENGTH, positiveId } from "./references.js";
 import { assertCursorLog, materializeChanges } from "./changes.js";
 import { cacheDirectory } from "./cache.js";
-import { compileDateBounds } from "./time.js";
+import { compileDateBounds, defaultTimezone } from "./time.js";
 import { conversationMembershipSummary, type ConversationMembershipSummary } from "./repositories/conversation-topology.js";
 
 const dirnameHere = dirname(fileURLToPath(import.meta.url));
@@ -644,7 +644,7 @@ export class LocalToolRuntime {
         tool: "sync_messages",
         privacy,
         maskingKey: this.maskingKey,
-        effectiveScope: { privacy_mode: privacy },
+        effectiveScope: { privacy_mode: privacy, timezone: defaultTimezone() },
         data: { changes: [], cursor: cursorFor(log.latestSeq) },
         page: { next_cursor: null, has_more: false, as_of: log.logId },
       });
@@ -667,7 +667,7 @@ export class LocalToolRuntime {
       tool: "sync_messages",
       privacy,
       maskingKey: this.maskingKey,
-      effectiveScope: { privacy_mode: privacy },
+      effectiveScope: { privacy_mode: privacy, timezone: defaultTimezone() },
       data: { changes, cursor: next },
       page: { next_cursor: hasMore ? next : null, has_more: hasMore, as_of: log.logId },
       warnings: partial > 0

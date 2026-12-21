@@ -30,7 +30,8 @@ const dateFields = {
     .describe("Inclusive first local calendar day, YYYY-MM-DD, interpreted in timezone. Do not pass a timestamp."),
   date_to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u).optional()
     .describe("Inclusive last local calendar day, YYYY-MM-DD, interpreted in timezone. Use the requested day without adding a day. Do not pass a timestamp."),
-  timezone: z.string().min(1).max(128).optional(),
+  timezone: z.string().min(1).max(128).optional()
+    .describe("IANA name such as America/New_York. Defaults to this Mac's time zone. Dates are read and times returned in it, each with its UTC offset."),
 };
 const annotations = {
   readOnlyHint: true,

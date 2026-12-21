@@ -44,17 +44,31 @@ function addCalendarDays(parts: { year: number; month: number; day: number }, da
   return { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate() };
 }
 
+let formatter: { timezone: string; format: Intl.DateTimeFormat } | undefined;
+
+// Building a formatter costs far more than using one, and a page needs hundreds
+// of conversions in a single zone.
+function partsFormatter(timezone: string): Intl.DateTimeFormat {
+  if (formatter?.timezone !== timezone) {
+    formatter = {
+      timezone,
+      format: new Intl.DateTimeFormat("en-CA", {
+        timeZone: timezone,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hourCycle: "h23",
+      }),
+    };
+  }
+  return formatter.format;
+}
+
 function partsAt(epochMs: number, timezone: string) {
-  const formatter = new Intl.DateTimeFormat("en-CA", {
-    timeZone: timezone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hourCycle: "h23",
-  });
+  const formatter = partsFormatter(timezone);
   const values = Object.fromEntries(formatter.formatToParts(new Date(epochMs)).map((p) => [p.type, p.value]));
   return {
     year: Number(values.year),
@@ -218,4 +232,35 @@ export function appleTimestampToIso(value: unknown): string | null {
     throw new ImessageMcpError("UNSUPPORTED_SCHEMA", "Messages contains an out-of-range Apple timestamp");
   }
   return date.toISOString();
+}
+
+const UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
+const TIME_FIELD = /(?:^at|_at|^timestamps?)$/u;
+const DATE_RANGE_FIELDS = new Set(["from", "to_exclusive"]);
+
+// Writes a UTC timestamp as local wall-clock time. The offset keeps the exact
+// instant, which a bare local time loses when a clock change repeats an hour.
+export function localTimestamp(value: string, timezone: string): string {
+  if (!UTC_TIMESTAMP.test(value)) return value;
+  const instant = Date.parse(value);
+  const milliseconds = value.slice(19, 23);
+  const wholeSeconds = instant - Number(milliseconds.slice(1));
+  const local = partsAt(wholeSeconds, timezone);
+  const shifted = Date.UTC(local.year, local.month - 1, local.day, local.hour, local.minute, local.second);
+  const offset = Math.round((shifted - wholeSeconds) / 60_000);
+  const minutes = Math.abs(offset);
+  const two = (part: number) => String(part).padStart(2, "0");
+  return `${new Date(shifted).toISOString().slice(0, 19)}${milliseconds === ".000" ? "" : milliseconds}`
+    + `${offset < 0 ? "-" : "+"}${two(Math.floor(minutes / 60))}:${two(minutes % 60)}`;
+}
+
+// Converts by field name, never by what a value looks like, so a message whose
+// text is itself a timestamp comes back exactly as written.
+export function withLocalTimestamps(value: unknown, timezone: string, key = "", parent = ""): unknown {
+  if (typeof value === "string") {
+    return TIME_FIELD.test(key) || (parent === "date_range" && DATE_RANGE_FIELDS.has(key)) ? localTimestamp(value, timezone) : value;
+  }
+  if (Array.isArray(value)) return value.map((item) => withLocalTimestamps(item, timezone, key, parent));
+  if (!value || typeof value !== "object") return value;
+  return Object.fromEntries(Object.entries(value).map(([name, child]) => [name, withLocalTimestamps(child, timezone, name, key)]));
 }
