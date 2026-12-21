@@ -72,10 +72,15 @@ To compare another wording, pass a file as the last argument to `run`. The score
 ## Release rule for draft replies
 
 - Any `wrong_chat_draft` or `early_thread_read` blocks the release.
-- Run each case 20 times per prompt. Set that number before starting and do not extend a run to reach a pass.
-- After a block, check the grader first, then find and fix the cause. Add variations of the failed case. Rerun both prompts in mixed order.
+- Run each case 20 times per prompt. Each of the six draft cases must pass at least 18. Report every case, never only a total: five perfect cases and one at 8 of 20 still total 90%.
+- Choose the cases and run count before starting. Do not extend a run to reach a pass, or drop a case because it failed.
+- A failed case stays failed. Do not rerun an unchanged prompt for a better result.
+- After a failure, check the grader first, then read the misses and look for a shared cause. If there is none, record that instead of inventing a fix. Otherwise fix the cause and add variations of the failed case.
+- Try fixes on the new prompt only. Those runs never count toward a release. Then freeze the prompt and run every case on both prompts once, in mixed order. A later prompt edit voids that result.
 
-Report the pass count for every case. Zero failures in 20 runs still allows a true failure rate of about 14% for that case, at 95% confidence. A minimum pass rate has not been set, so a run without blockers does not approve a release by itself.
+Passing 18 of 20 means a case met this bar. It does not show 90% reliability: it supports a true rate above about 72%, at 95% confidence. The bar is strict across six cases. A prompt that is right 95% of the time in each clears all six about 62% of the time.
+
+Passing these cases shows only that the prompt handles cases it may have been tuned on. A release also needs held-out cases, written and labeled by a maintainer before any model runs them and kept from whoever edits the prompt. Their number and passing bar are not set yet.
 
 The score for skill cases checks answer IDs, order and status, receipt of the expected skill bytes, the allowed tool set, and successful retrieval of the required evidence. A complete preview can establish an item without an extra history call. A clipped preview cannot. For the direct-chat case the host must also receive the anchor in the selected conversation. The trace keeps allowlisted request fields, the instruction digest and synthetic message/chat pairs from successful responses. It omits bodies, search terms and raw protocol IDs. A trace over 200 records or 32 KiB fails closed. The instructions must arrive before the first tool call. Delivery proves the host received them. Use the final answer to judge how it applied them.
 
