@@ -103,6 +103,28 @@ export function foundationEditSummary(timestamps: number[]): Buffer {
   return foundationArchive(script, timestamps.map(String));
 }
 
+// What Messages stores when parts of a message are unsent: `otr` has one entry
+// per original body part and `rp` lists the unsent part indexes.
+export function foundationUnsentSummary(parts: number, unsent: number[]): Buffer {
+  const script = `ObjC.import("Foundation"); function run(argv) {
+    const ranges = $.NSMutableDictionary.dictionary;
+    for (let part = 0; part < Number(argv[0]); part += 1) {
+      const range = $.NSMutableDictionary.dictionary;
+      range.setObjectForKey($(part * 5), $("lo"));
+      range.setObjectForKey($(5), $("le"));
+      ranges.setObjectForKey(range, $(String(part)));
+    }
+    const removed = $.NSMutableArray.array;
+    for (const value of argv.slice(1)) removed.addObject($(Number(value)));
+    const root = $.NSMutableDictionary.dictionary;
+    root.setObjectForKey(ranges, $("otr"));
+    root.setObjectForKey(removed, $("rp"));
+    const data = $.NSPropertyListSerialization.dataWithPropertyListFormatOptionsError(root, $.NSPropertyListBinaryFormat_v1_0, 0, Ref());
+    return ObjC.unwrap(data.base64EncodedStringWithOptions(0));
+  }`;
+  return foundationArchive(script, [parts, ...unsent].map(String));
+}
+
 // Archives the current date, so it is never cached.
 export function foundationLegacyDateArchive(): Buffer {
   const script = `ObjC.import("Foundation"); function run() {
@@ -138,7 +160,7 @@ export function createFixture(): Fixture {
       group_action_type INTEGER DEFAULT 0, associated_message_guid TEXT,
       associated_message_type INTEGER DEFAULT 0, associated_message_emoji TEXT,
       reply_to_guid TEXT, date_retracted INTEGER DEFAULT 0, date_edited INTEGER DEFAULT 0,
-      message_summary_info BLOB, service TEXT
+      message_summary_info BLOB, service TEXT, error INTEGER DEFAULT 0
     );
     CREATE TABLE attachment (
       ROWID INTEGER PRIMARY KEY, guid TEXT, filename TEXT, transfer_name TEXT, mime_type TEXT, total_bytes INTEGER
@@ -279,6 +301,7 @@ export function createMinimalSchemaFixture(): Fixture {
     "date_edited",
     "message_summary_info",
     "service",
+    "error",
   ]) {
     db.exec(`ALTER TABLE message DROP COLUMN "${column}"`);
   }

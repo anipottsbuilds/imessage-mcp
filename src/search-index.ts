@@ -12,7 +12,7 @@ import { populatedMessageText } from "./decoder.js";
 import { asImessageMcpError, ImessageMcpError } from "./errors.js";
 import { decodeCursor, encodeCursor } from "./references.js";
 import { registerConversationTopology, membershipFields } from "./repositories/conversation-topology.js";
-import { columnSql, serviceFamilyCase, serviceFamilyPredicate, serviceSql } from "./schema-sql.js";
+import { columnSql, failedSendSql, retractedAtSql, serviceFamilyCase, serviceFamilyPredicate, serviceSql } from "./schema-sql.js";
 import { validateSender } from "./sender.js";
 import type { DateBounds } from "./time.js";
 import { MAX_ATTRIBUTED_BODY_BYTES, MAX_ATTRIBUTED_BODY_LABEL } from "./limits.js";
@@ -111,7 +111,7 @@ interface IndexEstimate {
 const MIB = 1024 * 1024;
 const SOURCE_BATCH_SIZE = 200;
 // Bump when the index tables change shape; older checkpoints are then ignored.
-const INDEX_SCHEMA_VERSION = 3;
+const INDEX_SCHEMA_VERSION = 4;
 const CHECKPOINT_INTERVAL_MS = 5 * 60 * 1000;
 const ROW_STATE_CHUNK = 2_000;
 const BUILD_STEP_MS = 40;
@@ -151,11 +151,10 @@ function eligibleMessageSql(request: DatabaseRequest): string {
   const associated = columnSql(request, "message", "m", "associated_message_type", "0");
   const itemType = columnSql(request, "message", "m", "item_type", "0");
   const system = columnSql(request, "message", "m", "is_system_message", "0");
-  const retracted = columnSql(request, "message", "m", "date_retracted", "0");
   return `COALESCE(${associated}, 0) = 0
     AND COALESCE(${itemType}, 0) = 0
     AND COALESCE(${system}, 0) = 0
-    AND COALESCE(${retracted}, 0) <= 0
+    AND ${retractedAtSql(request, "m")} <= 0
     AND EXISTS (SELECT 1 FROM chat_message_join eligible_cmj
                 JOIN chat eligible_chat ON eligible_chat.ROWID = eligible_cmj.chat_id
                 WHERE eligible_cmj.message_id = m.ROWID)`;
@@ -203,8 +202,10 @@ async function sourceSignatures(request: DatabaseRequest): Promise<SourceSignatu
     "QUOTE(m.handle_id)",
     exact("h.id"),
     ...["service", "text", "attributedBody", "associated_message_guid"].map((name) => exact(columnSql(request, "message", "m", name, "NULL"))),
-    ...["associated_message_type", "item_type", "is_system_message", "date_retracted", "date_edited", "is_read", "date_read", "is_delivered", "date_delivered"]
+    ...["associated_message_type", "item_type", "is_system_message", "date_edited", "is_read", "date_read", "is_delivered", "date_delivered"]
       .map((name) => `QUOTE(${columnSql(request, "message", "m", name, "NULL")})`),
+    `QUOTE(${retractedAtSql(request, "m")})`,
+    failedSendSql(request, "m"),
   ];
   // One rowid-range query per bucket concatenates its rows inside SQLite, so a
   // million-message archive costs a few thousand hash updates instead of a

@@ -8,7 +8,7 @@ import type { RuntimeConfig } from "../src/config.js";
 import { DatabaseContext } from "../src/database.js";
 import { MessageTextDecoder, populatedMessageText } from "../src/decoder.js";
 import { UnifiedContactResolver } from "../src/contacts.js";
-import { columnSql, serviceSql } from "../src/schema-sql.js";
+import { columnSql, retractedAtSql, serviceSql } from "../src/schema-sql.js";
 import { LocalToolRuntime } from "../src/runtime.js";
 import { MAX_ATTRIBUTED_BODY_BYTES } from "../src/limits.js";
 import { assertAggregateParity, ParityFailure, runParitySafely, type MarkParityPhase } from "./live-parity-output.js";
@@ -154,7 +154,7 @@ function sampledRows(context: DatabaseContext): ParityRow[] {
     const associated = columnSql(request, "message", "m", "associated_message_type", "0");
     const itemType = columnSql(request, "message", "m", "item_type", "0");
     const system = columnSql(request, "message", "m", "is_system_message", "0");
-    const retracted = columnSql(request, "message", "m", "date_retracted", "0");
+    const retracted = retractedAtSql(request, "m");
     const bounds = request.db.prepare(
       `SELECT COALESCE(MIN(ROWID), 0) AS minimum, COALESCE(MAX(ROWID), 0) AS maximum FROM message`,
     ).get() as { minimum: number; maximum: number };
@@ -176,7 +176,7 @@ function sampledRows(context: DatabaseContext): ParityRow[] {
            AND COALESCE(${associated}, 0) = 0
            AND COALESCE(${itemType}, 0) = 0
            AND COALESCE(${system}, 0) = 0
-           AND COALESCE(${retracted}, 0) <= 0
+           AND ${retracted} <= 0
          GROUP BY m.ROWID
          ORDER BY m.ROWID
          LIMIT @limit`,

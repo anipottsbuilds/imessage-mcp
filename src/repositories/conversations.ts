@@ -7,7 +7,7 @@ import type { DatabaseContext, DatabaseRequest } from "../database.js";
 import { assertFrozenTraversal, parseWatermark, watermarkToken } from "../database.js";
 import { ImessageMcpError } from "../errors.js";
 import { decodeCursor, encodeCursor, positiveId } from "../references.js";
-import { chatShapeSql, serviceFamilyCase, serviceSql } from "../schema-sql.js";
+import { chatShapeSql, failedSendSql, retractedAtSql, serviceFamilyCase, serviceSql } from "../schema-sql.js";
 import { canonicalChatMap, registerConversationTopology, MAX_CHAT_IDS_PER_CONVERSATION, MAX_IDENTITY_TEXT_BYTES, MAX_PARTICIPANTS_PER_CONVERSATION } from "./conversation-topology.js";
 export { canonicalChatMap, MAX_CHAT_IDS_PER_CONVERSATION } from "./conversation-topology.js";
 import type { DateBounds } from "../time.js";
@@ -197,7 +197,9 @@ function loadRaw(request: DatabaseRequest, filters: ConversationFilters, maxMess
        ), conversation_stats AS (
          SELECT scoped.conversation_id,
            SUM(CASE WHEN ${userMessage} THEN 1 ELSE 0 END) AS message_count,
-           SUM(CASE WHEN ${userMessage} AND m.is_from_me = 1 THEN 1 ELSE 0 END) AS sent_count,
+           MAX(CASE WHEN ${userMessage} AND m.is_from_me = 1
+                     AND ${failedSendSql(request, "m")} = 0 AND ${retractedAtSql(request, "m")} <= 0
+                    THEN 1 ELSE 0 END) AS replied,
            SUM(CASE WHEN ${systemMessage} THEN 1 ELSE 0 END) AS system_count,
            json_group_array(DISTINCT scoped.message_service) AS message_services,
            CAST(MIN(${appleTimestampSortSql("m.date")}) AS TEXT) AS first_date,
@@ -231,7 +233,7 @@ function loadRaw(request: DatabaseRequest, filters: ConversationFilters, maxMess
          participants.handles,
          stats.message_services,
          stats.message_count,
-         stats.sent_count,
+         stats.replied,
          stats.system_count,
          stats.first_date,
          stats.last_date
@@ -253,7 +255,7 @@ function loadRaw(request: DatabaseRequest, filters: ConversationFilters, maxMess
     ].map(serviceFamily),
     messageCount: Number(row.message_count ?? 0),
     systemCount: Number(row.system_count ?? 0),
-    replied: Number(row.sent_count ?? 0) > 0,
+    replied: Number(row.replied ?? 0) > 0,
     groupEvidence: Number(row.group_evidence ?? 0) > 0,
     directEvidence: Number(row.direct_evidence ?? 0) > 0,
     firstDate: sqliteIntegerToken(row.first_date, "conversation first-activity timestamp"),

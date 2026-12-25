@@ -14,7 +14,7 @@ import { populatedMessageText } from "./decoder.js";
 import { ImessageMcpError } from "./errors.js";
 import { membershipFields, registerConversationTopology } from "./repositories/conversation-topology.js";
 import { normalizeReactionParent } from "./repositories/messages.js";
-import { columnSql } from "./schema-sql.js";
+import { columnSql, failedSendSql, retractedAtSql } from "./schema-sql.js";
 import { validateSender } from "./sender.js";
 import type Database from "./sqlite.js";
 import { appleTimestampToIso, sqliteIntegerIsPositive } from "./time.js";
@@ -137,9 +137,10 @@ export function readRowStates(request: DatabaseRequest, after: number, target: n
             COALESCE(${column("is_system_message", "0")}, 0) AS is_system,
             CAST(COALESCE(m.date, 0) AS TEXT) AS date,
             CAST(COALESCE(${column("date_edited", "0")}, 0) AS TEXT) AS date_edited,
-            CAST(COALESCE(${column("date_retracted", "0")}, 0) AS TEXT) AS date_retracted,
+            CAST(${retractedAtSql(request, "m")} AS TEXT) AS date_retracted,
             COALESCE(${column("is_delivered", "0")}, 0) || ':' || CAST(COALESCE(${column("date_delivered", "0")}, 0) AS TEXT) || ':' ||
-              COALESCE(${column("is_read", "0")}, 0) || ':' || CAST(COALESCE(${column("date_read", "0")}, 0) AS TEXT) AS receipt,
+              COALESCE(${column("is_read", "0")}, 0) || ':' || CAST(COALESCE(${column("date_read", "0")}, 0) AS TEXT) || ':' ||
+              ${failedSendSql(request, "m")} AS receipt,
             ${column("text")} AS text, ${column("attributedBody")} AS body
      FROM message m
      WHERE m.ROWID > ? AND m.ROWID <= ?
@@ -214,6 +215,8 @@ export function diffRowStates(before: RowState[], after: RowState[]): ChangeRow[
     const b = next.get(rowid);
     if (!a && b) {
       push(created(b));
+      // First seen already unsent: say so, or it reads as a blank message.
+      if (b.kind === "message" && sqliteIntegerIsPositive(b.date_retracted)) push(change("message_retracted", b, b.date_retracted));
     } else if (a && !b) {
       push(removed(a));
     } else if (a && b && a.guid !== b.guid) {
@@ -320,7 +323,7 @@ export interface SyncChange {
   sender?: { name: string | null; handle: string | null };
   text?: string;
   reaction?: { type: string };
-  receipt?: { state: "sent" | "delivered" | "read"; delivered_at: string | null; read_at: string | null };
+  receipt?: { state: "sent" | "delivered" | "read" | "failed"; delivered_at: string | null; read_at: string | null };
   row_status: "complete" | "partial";
 }
 
@@ -341,10 +344,11 @@ export async function materializeChanges(input: {
             COALESCE(${column("associated_message_type", "0")}, 0) AS associated_type,
             COALESCE(${column("item_type", "0")}, 0) AS item_type,
             COALESCE(${column("is_system_message", "0")}, 0) AS is_system,
-            CAST(COALESCE(${column("date_retracted", "0")}, 0) AS TEXT) AS date_retracted,
+            CAST(${retractedAtSql(request, "m")} AS TEXT) AS date_retracted,
             CAST(COALESCE(${column("date_read", "0")}, 0) AS TEXT) AS date_read,
             CAST(COALESCE(${column("date_delivered", "0")}, 0) AS TEXT) AS date_delivered,
-            COALESCE(${column("is_read", "0")}, 0) AS is_read, COALESCE(${column("is_delivered", "0")}, 0) AS is_delivered
+            COALESCE(${column("is_read", "0")}, 0) AS is_read, COALESCE(${column("is_delivered", "0")}, 0) AS is_delivered,
+            ${failedSendSql(request, "m")} AS send_failed
      FROM message m LEFT JOIN handle h ON h.ROWID = m.handle_id WHERE m.ROWID = ?`,
   );
   const byGuid = request.db.prepare("SELECT ROWID AS rowid FROM message WHERE guid = ? LIMIT 2");
@@ -397,11 +401,14 @@ export async function materializeChanges(input: {
           else base.row_status = "partial";
         }
       }
-      if (row.type === "receipt_changed") {
+      const failed = Number(present.send_failed) === 1;
+      // A new or edited message is reported without a receipt unless it never
+      // went out, so a reader does not take its text as something they said.
+      if (row.type === "receipt_changed" || (failed && !retracted && (row.type === "message_created" || row.type === "message_edited"))) {
         const read = sqliteIntegerIsPositive(String(present.date_read)) || Number(present.is_read) === 1;
         const delivered = sqliteIntegerIsPositive(String(present.date_delivered)) || Number(present.is_delivered) === 1;
         base.receipt = {
-          state: read ? "read" : delivered ? "delivered" : "sent",
+          state: failed ? "failed" : read ? "read" : delivered ? "delivered" : "sent",
           delivered_at: appleTimestampToIso(String(present.date_delivered)),
           read_at: appleTimestampToIso(String(present.date_read)),
         };

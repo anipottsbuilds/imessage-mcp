@@ -296,6 +296,25 @@ function eventDate(value: PlistValue | undefined): number {
   return Number.NaN;
 }
 
+// Messages keeps the row of an unsent message and records it only here: `otr`
+// has one entry per original body part and `rp` lists the unsent part indexes.
+// A message is unsent when no part is left; any other shape is not a match.
+export function isFullyUnsent(blob: Buffer): boolean {
+  if (blob.length > MAX_ATTRIBUTED_BODY_BYTES) return false;
+  let root: PlistValue;
+  try {
+    root = parseBinaryPlist(blob);
+  } catch {
+    return false;
+  }
+  if (!(root instanceof Map)) return false;
+  const parts = root.get("otr");
+  const unsent = root.get("rp");
+  if (!(parts instanceof Map) || parts.size === 0 || !Array.isArray(unsent)) return false;
+  const indexes = new Set(unsent.map((index) => String(index)));
+  return [...parts.keys()].every((part) => indexes.has(part));
+}
+
 export function decodeEditHistory(blob: Buffer): EditMetadataResult {
   if (blob.length > MAX_ATTRIBUTED_BODY_BYTES) return { status: "unsupported" };
   let root: PlistValue;

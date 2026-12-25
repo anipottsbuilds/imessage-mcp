@@ -106,7 +106,7 @@ describe.skipIf(!sqliteCheckpointAvailable())("encrypted index checkpoint", () =
     expect(second.onBuild).toHaveBeenCalledTimes(1);
   });
 
-  it.each([1, 2])("rebuilds a version %i checkpoint and rejects a cursor for its previous log", async (schemaVersion) => {
+  it.each([1, 2, 3])("rebuilds a version %i checkpoint and rejects a cursor for its previous log", async (schemaVersion) => {
     const context = new DatabaseContext(fixture.databasePath, "copy");
     const source = context.request();
     const old = new Database(":memory:");
