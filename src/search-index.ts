@@ -474,6 +474,8 @@ function queryHash(input: Record<string, unknown>): string {
 export class MemorySearchIndex {
   private index: Database.Database | null = null;
   private indexedWatermark: Watermark | null = null;
+  // Which database file the index was last matched against.
+  private indexedGeneration = 0;
   private skippedBodies = 0;
   private skippedSenders = 0;
   private complete = false;
@@ -1254,6 +1256,7 @@ export class MemorySearchIndex {
       this.index = db;
       db = null;
       this.indexedWatermark = request.asOf;
+      this.indexedGeneration = request.fileGeneration;
       this.signatures = signatures;
       this.recountPartialRows(this.index);
       previous?.close();
@@ -1428,8 +1431,9 @@ export class MemorySearchIndex {
 
   private async ensureOnce(allowPartial: boolean): Promise<void> {
     if (!this.index && !this.cacheTried) {
-      this.cacheTried = true;
       const request = this.context.request({ connection: "index" });
+      this.cacheTried = true;
+      this.indexedGeneration = request.fileGeneration;
       try {
         this.restore(request);
       } finally {
@@ -1442,9 +1446,14 @@ export class MemorySearchIndex {
     }
     const request = this.context.request({ connection: "index" });
     try {
-      if (this.indexedWatermark?.data_version !== request.asOf.data_version) {
+      if (this.indexedGeneration !== request.fileGeneration && !this.describes(request)) {
+        // Another archive took this path. Refreshing would record its rows as
+        // changes to the old one, so rebuild and start a new change log.
+        await this.track(this.build(allowPartial, request));
+      } else if (this.indexedWatermark?.data_version !== request.asOf.data_version) {
         await this.track(this.refresh(allowPartial, request));
       }
+      this.indexedGeneration = request.fileGeneration;
     } finally {
       request.close();
     }
@@ -1452,6 +1461,13 @@ export class MemorySearchIndex {
     // partial rows remain, only a strict rebuild can tell a transient decoder
     // failure from a body that is really undecodable.
     if (!allowPartial && !this.complete) await this.track(this.build(false));
+  }
+
+  // Whether the index was built from the archive this request reads.
+  private describes(request: DatabaseRequest): boolean {
+    const index = this.index as Database.Database;
+    const rows = JSON.parse(metaValue(index, "db_id_rows") ?? "[]") as number[];
+    return rows.length > 0 && metaValue(index, "db_id") === archiveIdentity(request.db, rows);
   }
 
   private async track(work: Promise<void>): Promise<void> {

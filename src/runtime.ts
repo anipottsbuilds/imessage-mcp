@@ -157,6 +157,7 @@ export class LocalToolRuntime {
   // continues where it stopped. Claude Code, for one, moves a larger result to
   // a file the model then has to dig through.
   async call(tool: string, params: ToolParams): Promise<CallToolResult> {
+    this.database.recover();
     let result = await this.dispatch(tool, params);
     if (!PAGED_TOOLS.has(tool) || result.isError) return result;
     const requested = Number(params.limit ?? 50);

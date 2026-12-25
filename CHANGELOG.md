@@ -16,6 +16,8 @@ this file follows [keep a changelog](https://keepachangelog.com/en/1.1.0/), and 
 - find messages whose curly quotes, long dashes or line breaks differ from what was typed. `don't have` now finds “don’t have” in substring and exact searches. The saved search index rebuilds once after this update, and older sync cursors must restart.
 - report a failed send as `failed` instead of `sent`, in `get_conversation` receipts and in sync. A conversation whose only outgoing messages failed is now `replied: false`, its `latest_message` carries `send_failed: true`, and response times ignore failed sends.
 - report an unsent message as a `retraction` when Messages records it only in the edit summary. It used to come back as a message with no text. Unsent messages also no longer count as a reply, appear as `latest_message`, or sync as an edit.
+- recover from `DATABASE_CHANGED` without a restart. When Messages changed its schema or replaced its database file, every later call failed until the server restarted. The next call now reopens the database. Page cursors from before the change still fail, and so do sync cursors when a different archive took its place.
+- retry a read up to three times when new messages arrive while it starts, instead of failing at once with `DATABASE_CHANGED`.
 
 ## 3.4.2
 

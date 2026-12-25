@@ -321,6 +321,8 @@ export class DatabaseRequest {
   readonly db: Database.Database;
   readonly capabilities: SchemaCapabilities;
   readonly asOf: Watermark;
+  // Which database file this snapshot reads; see DatabaseContext.generation.
+  fileGeneration = 0;
   private readonly ownsDatabase: boolean;
   private closed = false;
 
@@ -378,18 +380,37 @@ export class DatabaseRequest {
   }
 }
 
+// Everything that is only valid for one file and one schema version. A change
+// to either replaces the whole set, so no part of it can outlive the others.
+interface DatabaseSource {
+  fileIdentity: FileIdentity;
+  schemaVersion: number;
+  dataVersion: number;
+  capabilities: SchemaCapabilities;
+  observer: Database.Database;
+  queryConnection: Database.Database;
+}
+
+const SNAPSHOT_ATTEMPTS = 3;
+
 export class DatabaseContext {
   readonly canonicalPath: string;
-  readonly capabilities: SchemaCapabilities;
   readonly sourceMode: "live" | "copy";
-  private readonly fileIdentity: { device: bigint; inode: bigint };
-  private readonly schemaVersion: number;
-  private readonly observer: Database.Database;
-  private readonly queryConnection: Database.Database;
+  private source: DatabaseSource;
+  // Counts replacements of the database file, not schema changes in place.
+  private generation = 0;
+  // SQLite's data_version restarts with each connection. The offset keeps the
+  // published value increasing across reopens, so an older cursor, cache key or
+  // index can never look current again.
+  private dataVersionOffset = 0;
+  private lastDataVersion = 0;
+  private recoveryFailure: unknown = null;
+  // Replaced connections that still carry an open request, such as an index build.
+  private retired: Database.Database[] = [];
   // The search index builds on its own connection so its long read snapshot
   // never blocks the requests tool calls open on the query connection.
   private indexConnection: Database.Database | null = null;
-  private cachedWatermark: Watermark;
+  private cachedWatermark: Watermark | null = null;
   private closed = false;
 
   constructor(
@@ -397,72 +418,70 @@ export class DatabaseContext {
     sourceMode: "live" | "copy" = "copy",
   ) {
     this.sourceMode = sourceMode;
-    const selected = resolveRequiredRegularFile(databasePath);
-    this.canonicalPath = selected.canonicalPath;
-    this.fileIdentity = selected.identity;
-    assertCopiedSourceBoundary(this.canonicalPath, this.fileIdentity, sourceMode, DEFAULT_DATABASE_PATH);
-    const observer = openReadonlyDatabase(this.canonicalPath);
-    let queryConnection: Database.Database;
+    this.canonicalPath = resolveRequiredRegularFile(databasePath).canonicalPath;
+    this.source = this.openSource();
+  }
+
+  get capabilities(): SchemaCapabilities {
+    return this.source.capabilities;
+  }
+
+  // Reopens the database after its file or schema changed. request() stays
+  // strict, so ids and rows from two archives never mix inside one tool call;
+  // call this only between calls. A failure is reported by the next request().
+  recover(): void {
+    if (this.closed) return;
+    this.recoveryFailure = null;
+    this.closeRetired();
+    if (!this.isStale()) return;
     try {
-      queryConnection = openReadonlyDatabase(this.canonicalPath);
+      const previous = this.source;
+      const next = this.openSource();
+      this.dataVersionOffset = this.lastDataVersion + 1 - next.dataVersion;
+      this.source = next;
+      if (!isSameFile(previous.fileIdentity, next.fileIdentity)) this.generation += 1;
+      this.cachedWatermark = null;
+      previous.observer.close();
+      this.retired.push(previous.queryConnection);
+      if (this.indexConnection) this.retired.push(this.indexConnection);
+      this.indexConnection = null;
+      this.closeRetired();
     } catch (error) {
-      observer.close();
-      throw error;
-    }
-    this.observer = observer;
-    this.queryConnection = queryConnection;
-    this.schemaVersion = this.observedSchemaVersion();
-    let request: DatabaseRequest;
-    try {
-      const dataVersion = this.observedDataVersion();
-      request = new DatabaseRequest(this.queryConnection, undefined, dataVersion);
-      this.assertFileIdentity();
-      this.assertSchemaVersion();
-      if (this.observedDataVersion() !== dataVersion) {
-        throw new ImessageMcpError("DATABASE_CHANGED", "database changed while the server was establishing its read snapshot");
-      }
-    } catch (error) {
-      this.queryConnection.close();
-      this.observer.close();
-      throw error;
-    }
-    try {
-      this.capabilities = request.capabilities;
-      this.cachedWatermark = { ...request.asOf };
-    } finally {
-      request.close();
+      this.recoveryFailure = error;
     }
   }
 
   request(options: { connection?: "query" | "index" } = {}): DatabaseRequest {
     if (this.closed) throw new ImessageMcpError("DATABASE_UNAVAILABLE", "database context is closed");
-    const connection = options.connection === "index"
-      ? (this.indexConnection ??= openReadonlyDatabase(this.canonicalPath))
-      : this.queryConnection;
+    if (this.recoveryFailure) throw this.recoveryFailure;
     this.assertFileIdentity();
     this.assertSchemaVersion();
-    const dataVersion = this.observedDataVersion();
-    const knownWatermark = dataVersion === this.cachedWatermark.data_version
-      ? this.cachedWatermark
-      : undefined;
-    const request = new DatabaseRequest(
-      connection,
-      this.capabilities,
-      dataVersion,
-      knownWatermark,
-    );
-    try {
-      this.assertFileIdentity();
-      this.assertSchemaVersion();
-      if (this.observedDataVersion() !== dataVersion) {
-        throw new ImessageMcpError("DATABASE_CHANGED", "database changed while the server was establishing its read snapshot");
+    const connection = options.connection === "index"
+      ? (this.indexConnection ??= openReadonlyDatabase(this.canonicalPath))
+      : this.source.queryConnection;
+    // A message that arrives while the snapshot is being taken only spoils that
+    // attempt, so a busy archive gets a few tries before the call fails.
+    for (let attempt = 0; attempt < SNAPSHOT_ATTEMPTS; attempt += 1) {
+      const dataVersion = this.observedDataVersion();
+      const knownWatermark = dataVersion === this.cachedWatermark?.data_version
+        ? this.cachedWatermark
+        : undefined;
+      const request = new DatabaseRequest(connection, this.capabilities, dataVersion, knownWatermark);
+      request.fileGeneration = this.generation;
+      try {
+        this.assertFileIdentity();
+        this.assertSchemaVersion();
+        if (this.observedDataVersion() === dataVersion) {
+          if (!knownWatermark) this.cachedWatermark = { ...request.asOf };
+          return request;
+        }
+      } catch (error) {
+        request.close();
+        throw error;
       }
-    } catch (error) {
       request.close();
-      throw error;
     }
-    if (!knownWatermark) this.cachedWatermark = { ...request.asOf };
-    return request;
+    throw new ImessageMcpError("DATABASE_CHANGED", "database changed while the server was establishing its read snapshot");
   }
 
   currentWatermark(): Watermark {
@@ -485,43 +504,92 @@ export class DatabaseContext {
     if (this.closed) return;
     this.closed = true;
     this.indexConnection?.close();
-    this.queryConnection.close();
-    this.observer.close();
+    this.source.queryConnection.close();
+    this.source.observer.close();
+    for (const connection of this.retired.splice(0)) connection.close();
+  }
+
+  private openSource(): DatabaseSource {
+    const selected = resolveRequiredRegularFile(this.canonicalPath);
+    if (selected.canonicalPath !== this.canonicalPath) {
+      throw new ImessageMcpError("DATABASE_CHANGED", "database path now leads to a different location; restart the server to use it");
+    }
+    assertCopiedSourceBoundary(this.canonicalPath, selected.identity, this.sourceMode, DEFAULT_DATABASE_PATH);
+    const opened: Database.Database[] = [];
+    try {
+      const observer = openReadonlyDatabase(this.canonicalPath);
+      opened.push(observer);
+      const queryConnection = openReadonlyDatabase(this.canonicalPath);
+      opened.push(queryConnection);
+      const schemaVersion = this.observedSchemaVersion(observer);
+      const capabilities = inspectSchema(queryConnection);
+      if (capabilities.required_core !== "available") {
+        throw new ImessageMcpError("UNSUPPORTED_SCHEMA", "Messages database is missing required Mac chat.db tables or columns");
+      }
+      this.assertFileIdentity(selected.identity);
+      this.assertSchemaVersion(observer, schemaVersion);
+      const dataVersion = this.rawDataVersion(observer);
+      return { fileIdentity: selected.identity, schemaVersion, dataVersion, capabilities, observer, queryConnection };
+    } catch (error) {
+      for (const connection of opened) connection.close();
+      throw error;
+    }
+  }
+
+  // A connection that cannot even be checked is as unusable as a changed one.
+  private isStale(): boolean {
+    try {
+      this.assertFileIdentity();
+      this.assertSchemaVersion();
+      return false;
+    } catch {
+      return true;
+    }
+  }
+
+  private closeRetired(): void {
+    this.retired = this.retired.filter((connection) => {
+      if (connection.inTransaction) return true;
+      connection.close();
+      return false;
+    });
+  }
+
+  private rawDataVersion(observer: Database.Database): number {
+    return Number(observer.pragma("data_version", { simple: true })) || 0;
   }
 
   private observedDataVersion(): number {
-    return Number(this.observer.pragma("data_version", { simple: true })) || 0;
+    this.lastDataVersion = this.dataVersionOffset + this.rawDataVersion(this.source.observer);
+    return this.lastDataVersion;
   }
 
-  private observedSchemaVersion(): number {
-    const value = Number(this.observer.pragma("schema_version", { simple: true }));
+  private observedSchemaVersion(observer: Database.Database): number {
+    const value = Number(observer.pragma("schema_version", { simple: true }));
     if (!Number.isSafeInteger(value) || value < 0) {
       throw new ImessageMcpError("UNSUPPORTED_SCHEMA", "Messages schema version is invalid");
     }
     return value;
   }
 
-  private assertSchemaVersion(): void {
-    if (this.observedSchemaVersion() !== this.schemaVersion) {
+  private assertSchemaVersion(observer = this.source.observer, expected = this.source.schemaVersion): void {
+    if (this.observedSchemaVersion(observer) !== expected) {
       throw new ImessageMcpError("DATABASE_CHANGED", "database schema changed while the server was running");
     }
   }
 
-  private readFileIdentity(reason: "DATABASE_UNAVAILABLE" | "DATABASE_CHANGED"): { device: bigint; inode: bigint } {
+  private readFileIdentity(): FileIdentity {
     try {
       const stat = statSync(this.canonicalPath, { bigint: true });
       if (!stat.isFile()) throw new Error("not a regular file");
       return { device: stat.dev, inode: stat.ino };
     } catch {
-      throw new ImessageMcpError(reason, reason === "DATABASE_CHANGED"
-        ? "database file identity changed while the server was running"
-        : "Messages database must resolve to a readable regular file");
+      throw new ImessageMcpError("DATABASE_CHANGED", "database file identity changed while the server was running");
     }
   }
 
-  private assertFileIdentity(): void {
-    const current = this.readFileIdentity("DATABASE_CHANGED");
-    if (current.device !== this.fileIdentity.device || current.inode !== this.fileIdentity.inode) {
+  private assertFileIdentity(expected = this.source.fileIdentity): void {
+    if (!isSameFile(this.readFileIdentity(), expected)) {
       throw new ImessageMcpError("DATABASE_CHANGED", "database file identity changed while the server was running");
     }
   }
