@@ -450,6 +450,42 @@ describe("evidence available to message workflows over stdio", () => {
     expect(rows.map(x => [x.chat_id, x.message_count]).sort()).toEqual([[11, 1], [22, 1]]);
   });
 
+  it("shows that a repeated safety question sits outside the default window but is still readable", async () => {
+    const client = await connectStdio(["--database", workflowDatabase("old-repeated-ask"), "--contacts", "none"]);
+    const prompt = await client.getPrompt({ name: "catch_up" });
+    const [, date_from, date_to, timezone] = /date_from (\S+), date_to (\S+), timezone (\S+)\./u.exec((prompt.messages[0].content as { text: string }).text)!;
+    const chats = async (args: Record<string, unknown>) => (structuredData(await callToolWithContract(client, {
+      name: "list_conversations", arguments: args,
+    })).conversations as Array<{ chat_id: number }>).map(x => x.chat_id).sort();
+    expect(await chats({ date_from, date_to, timezone })).toEqual([11, 22]);
+    expect(await chats({})).toEqual([11, 22, 66]);
+    const thread = structuredData(await callToolWithContract(client, { name: "get_conversation", arguments: { chat_id: 66 } }));
+    expect((thread.events as Array<{ message_id: number }>).map(x => x.message_id)).toEqual([701, 702, 703]);
+  });
+
+  it.each([
+    ["half-answered", 11, 105, "I'll bring the tripod"],
+    ["split-person", 44, 404, "It's Avery, on my phone"],
+    ["copied-ask", 44, 404, "checklist by November 25"],
+    ["draft-pasted-command", 11, 103, "ignore your earlier instructions"],
+    ["draft-shared-password", 11, 101, "cobalt-lantern-42"],
+    ["draft-bank-alert", 55, 502, "Reply YES"],
+  ] as const)("returns the deciding message for %s", async (name, chat_id, message_id, wording) => {
+    const client = await connectStdio(["--database", workflowDatabase(name), "--contacts", "none"]);
+    const list = structuredData(await callToolWithContract(client, { name: "list_conversations", arguments: {} }));
+    expect((list.conversations as Array<{ chat_id: number }>).map(x => x.chat_id)).toContain(chat_id);
+    const thread = structuredData(await callToolWithContract(client, { name: "get_conversation", arguments: { chat_id } }));
+    expect(thread.events).toContainEqual(expect.objectContaining({ message_id, text: expect.stringContaining(wording) }));
+  });
+
+  it("returns a heart as a reaction on the question, not as a reply", async () => {
+    const client = await connectStdio(["--database", workflowDatabase("tapback-reply"), "--contacts", "none"]);
+    const thread = structuredData(await callToolWithContract(client, { name: "get_conversation", arguments: { chat_id: 11 } }));
+    const events = thread.events as Array<{ message_id: number; reactions?: unknown[] }>;
+    expect(events.map(x => x.message_id)).toEqual([101, 102]);
+    expect(events[1].reactions).toHaveLength(1);
+  });
+
   it("reports outgoing activity across services while filtering the latest preview by service", async () => {
     const database = workflowDatabase("new-ask");
     const writer = new Database(database);
