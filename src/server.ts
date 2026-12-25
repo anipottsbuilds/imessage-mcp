@@ -174,7 +174,8 @@ const listConversationsOutput = resultSchema(z.looseObject({
     service_families: z.array(serviceSchema).optional(),
     message_count: z.number().optional(),
     system_event_count: z.number().optional(),
-    replied: z.boolean().optional(),
+    replied: z.boolean().optional()
+      .describe("Whether you sent at least one message in the date range. Failed sends and unsent messages do not count."),
     first_activity_at: z.string().nullable().optional(),
     last_activity_at: z.string().nullable().optional(),
     latest_message: z.looseObject({
@@ -184,6 +185,8 @@ const listConversationsOutput = resultSchema(z.looseObject({
       sender: partySchema.optional(),
       text: z.string().optional(),
       attachment_count: z.number().optional(),
+      send_failed: z.boolean().optional()
+        .describe("Present when this outgoing message was never delivered. Whoever it answers may still be waiting."),
     }).optional(),
   })).optional(),
   conversation_count: z.number().optional()
@@ -227,7 +230,8 @@ const getConversationOutput = resultSchema(z.looseObject({
     receipt: z.looseObject({
       capability: capabilityStateSchema,
       direction: z.enum(["remote", "local"]),
-      state: z.enum(["sent", "delivered", "read"]).optional(),
+      state: z.enum(["sent", "delivered", "read", "failed"]).optional()
+        .describe("failed: Messages recorded an error and no delivery, so the other person never got this message."),
       delivered_at: z.string().nullable().optional(),
       read_at: z.string().nullable().optional(),
     }).optional(),

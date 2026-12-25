@@ -3,7 +3,7 @@ import { makeBudget } from "../contracts.js";
 import type { DatabaseContext, DatabaseRequest } from "../database.js";
 import { normalizeHandle } from "../contacts.js";
 import { ImessageMcpError } from "../errors.js";
-import { chatShapeSql, columnSql, serviceFamilyCase, serviceSql } from "../schema-sql.js";
+import { chatShapeSql, columnSql, failedSendSql, serviceFamilyCase, serviceSql } from "../schema-sql.js";
 import type { DateBounds } from "../time.js";
 import {
   appleTimestampBoundary,
@@ -104,7 +104,8 @@ function baseCte(request: DatabaseRequest, scope: AnalyticsScope, bounds: DateBo
         CASE WHEN COALESCE(${reactionType}, 0) = 0
                    AND COALESCE(${itemType}, 0) = 0
                    AND COALESCE(${system}, 0) = 0
-             THEN 1 ELSE 0 END AS is_user_message
+             THEN 1 ELSE 0 END AS is_user_message,
+        ${failedSendSql(request, "m")} AS send_failed
       FROM message m
       JOIN chat_message_join cmj ON cmj.message_id = m.ROWID
       JOIN chat c ON c.ROWID = cmj.chat_id
@@ -116,7 +117,8 @@ function baseCte(request: DatabaseRequest, scope: AnalyticsScope, bounds: DateBo
              CASE WHEN COUNT(DISTINCT service_family) = 1
                   THEN MIN(service_family) ELSE 'unknown' END AS service_family,
              MAX(reaction_type) AS reaction_type, MAX(item_type) AS item_type,
-             MAX(is_system_message) AS is_system_message, MAX(is_user_message) AS is_user_message
+             MAX(is_system_message) AS is_system_message, MAX(is_user_message) AS is_user_message,
+             MAX(send_failed) AS send_failed
       FROM raw_base
       GROUP BY rowid, conversation_id
     ), unique_base AS (
@@ -206,6 +208,7 @@ function responseTime(
       LEFT JOIN participant_counts counts ON counts.conversation_id = b.conversation_id
       LEFT JOIN conversation_shapes shapes ON shapes.conversation_id = b.conversation_id
       WHERE b.is_user_message = 1
+        AND b.send_failed = 0
         AND COALESCE(shapes.group_evidence, 0) = 0
         AND (COALESCE(shapes.direct_evidence, 0) = 1 OR COALESCE(counts.participant_count, 0) <= 1)
     ),
@@ -434,7 +437,7 @@ export function analyze(input: {
     request.guard(budget);
     const formula = {
       message_count: "unique user message records with recorded chat membership, including attachment-only messages; reactions and system events reported separately",
-      response_time: "direct linked conversations only; collapse consecutive same-sender messages into turns, then measure the last message to the first reply and partition by reply service",
+      response_time: "direct linked conversations only; collapse consecutive same-sender messages into turns, then measure the last message to the first reply, ignoring failed sends, and partition by reply service",
       streaks: "unique message records with recorded chat membership; longest consecutive local-calendar days for any activity and for days containing both sent and received messages",
       initiation: "first message after the configured conversation session gap; default gap is eight hours",
     }[input.metric];
