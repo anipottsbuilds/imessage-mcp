@@ -33,9 +33,10 @@ export function retractedAtSql(request: DatabaseRequest, alias: string): string 
 
 // 1 for an outgoing message Messages recorded an error for and that has no sign
 // of arriving. An error on an incoming message is not a failed send.
+// is_read alone is not such a sign: Messages sets it on many failed sends.
 export function failedSendSql(request: DatabaseRequest, alias: string): string {
   if (!hasColumn(request, "message", "error")) return "0";
-  const arrived = ["is_delivered", "date_delivered", "is_read", "date_read"]
+  const arrived = ["is_delivered", "date_delivered", "date_read"]
     .map((column) => `COALESCE(${columnSql(request, "message", alias, column, "0")}, 0) = 0`);
   return `(CASE WHEN ${alias}.is_from_me = 1 AND COALESCE(${alias}.error, 0) <> 0 AND ${arrived.join(" AND ")} THEN 1 ELSE 0 END)`;
 }
