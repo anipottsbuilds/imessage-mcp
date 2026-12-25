@@ -72,6 +72,13 @@ describe("failed sends and unsent messages", () => {
       expect(await conversation({ replied: false })).toBeDefined();
     });
 
+    // Messages sets is_read on many failed sends, without a read date.
+    it("still reports a failure when only the read flag is set", async () => {
+      insert(41, 1, { text: "yes, all locked", is_from_me: 1, handle_id: null, error: 4, is_read: 1 });
+      expect((await events()).find((event) => event.message_id === 41)?.receipt).toMatchObject({ state: "failed" });
+      expect(await conversation()).toMatchObject({ replied: false, latest_message: { send_failed: true } });
+    });
+
     it("counts a later message that did go out as the reply", async () => {
       insert(41, 1, { text: "yes, all locked", is_from_me: 1, handle_id: null, error: 22 });
       insert(42, 2, { text: "yes, all locked", is_from_me: 1, handle_id: null, is_delivered: 1 });
@@ -82,6 +89,7 @@ describe("failed sends and unsent messages", () => {
 
     it.each([
       ["delivered outgoing message", { is_from_me: 1, handle_id: null, error: 22, is_delivered: 1 }, "delivered"],
+      ["outgoing message with a read date", { is_from_me: 1, handle_id: null, error: 22, is_read: 1, date_read: 796_737_600 }, "read"],
       ["incoming message", { error: 22 }, "delivered"],
       ["outgoing message without an error", { is_from_me: 1, handle_id: null }, "sent"],
     ])("does not call a %s failed", async (_name, fields, state) => {
