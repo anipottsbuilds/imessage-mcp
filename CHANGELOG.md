@@ -6,6 +6,10 @@ this file follows [keep a changelog](https://keepachangelog.com/en/1.1.0/), and 
 
 ### changed
 
+- Share catch-up instructions across the skill, prompt menu and desktop bundle. Use seven local calendar dates by default, cite the relevant chat and message, and distinguish a later acknowledgment from fulfillment. Read past a preview that can hide an earlier request. Changes to either published skill can prompt hosts to request approval again.
+- Draft replies from a person's only direct chat and name it. Ask before reading a thread when they have several direct chats or appear only in groups. The recap prompt summarizes activity. Tool titles and descriptions clarify conversation history, outgoing activity and the change feed.
+- Explain how to restart a stale page cursor. Exercise the restart through the public search tool.
+- Rename the contributor workflow guide and runner to `docs/workflow-evals.md` and `scripts/workflow-evals.mjs`. Synthetic host scores now require delivered skill bytes and returned evidence. Cases now cover requests hidden behind a later message, the default window and choosing a chat for a draft. A private set of held-out draft cases can be checked and run without adding it to the repository.
 - return times in the call's `timezone`, or this Mac's by default, with a UTC offset: `2026-11-24T21:30:00-05:00` instead of `2026-11-25T02:30:00.000Z`. Evening messages now carry the same date the filters use, including in redacted mode. Code that expects a trailing `Z` or sorts times as text must parse them instead.
 
 ### fixed

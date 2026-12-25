@@ -4,9 +4,10 @@
 // needs at runtime, so the bundle never ships tests, sources, or dev dependencies.
 
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { workflowPrompts } from "../dist/workflow-skills.js";
 import { installPinnedPacker } from "./mcpb-packer.mjs";
 
 const repository = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
@@ -36,6 +37,8 @@ for (const entry of ["dist", "bin", "skills", "package.json", "package-lock.json
 // points Claude Desktop at the sized PNGs, so the icon set rides along. The demo
 // GIF and other documentation images stay out of the bundle.
 const manifest = JSON.parse(readFileSync(path.join(repository, "manifest.json"), "utf8"));
+manifest.prompts = workflowPrompts;
+writeFileSync(path.join(stage, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
 const iconFiles = new Set(["assets/icon.svg", manifest.icon, ...manifest.icons.map((icon) => icon.src)]);
 mkdirSync(path.join(stage, "assets"), { recursive: true });
 for (const file of iconFiles) {
