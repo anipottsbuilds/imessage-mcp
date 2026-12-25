@@ -4,6 +4,7 @@ import path from "node:path";
 import Database from "./sqlite.js";
 import { DEFAULT_DATABASE_PATH } from "./config.js";
 import type { CapabilityState, QueryBudget, SchemaCapabilities, Watermark } from "./contracts.js";
+import { isFullyUnsent } from "./archive.js";
 import { ImessageMcpError } from "./errors.js";
 import { findResponsibleApp, fullDiskAccessInstruction } from "./responsible-app.js";
 import { appleTimestampSortSql, sqliteIntegerBinding, sqliteIntegerToken } from "./time.js";
@@ -224,7 +225,9 @@ export function inspectSchema(db: Database.Database): SchemaCapabilities {
     ),
     attributed_body: state(has("message", "attributedBody")),
     edits: state(has("message", "date_edited")),
-    retractions: state(has("message", "date_retracted")),
+    retractions: state(
+      has("message", "date_retracted") || (has("message", "date_edited") && has("message", "message_summary_info")),
+    ),
     reactions: state(has("message", "associated_message_type") && has("message", "associated_message_guid")),
     receipts: state(
       has("message", "date_read") || has("message", "date_delivered") ||
@@ -281,7 +284,7 @@ function watermark(db: Database.Database, capabilities: SchemaCapabilities): Wat
        ${capabilities.edits === "available"
          ? `CAST(COALESCE(MAX(${appleTimestampSortSql("date_edited")}), 0) AS TEXT)`
          : "'0'"} AS max_edited_at,
-       ${capabilities.retractions === "available"
+       ${messageColumns.includes("date_retracted")
          ? `CAST(COALESCE(MAX(${appleTimestampSortSql("date_retracted")}), 0) AS TEXT)`
          : "'0'"} AS max_retracted_at,
        ${receiptColumns.length
@@ -333,6 +336,8 @@ export class DatabaseRequest {
       if (this.db.inTransaction) {
         throw new ImessageMcpError("DATABASE_CHANGED", "database request connection retained an unexpected transaction");
       }
+      this.db.function("mcp_fully_unsent", { deterministic: true }, (summary: unknown) =>
+        Buffer.isBuffer(summary) && isFullyUnsent(summary) ? 1 : 0);
       this.db.exec("BEGIN DEFERRED TRANSACTION");
       this.capabilities = knownCapabilities ?? inspectSchema(this.db);
       if (this.capabilities.required_core !== "available") {

@@ -482,6 +482,7 @@ export class LocalToolRuntime {
           direction: latest.direction,
           sender: latest.sender,
           ...(latest.text !== undefined ? { text: clipText(latest.text, LATEST_TEXT_CHARS) } : {}),
+          ...(latest.receipt?.state === "failed" ? { send_failed: true } : {}),
           ...(latest.attachments?.length ? { attachment_count: latest.attachments.length } : {}),
         },
       } : conversation);
