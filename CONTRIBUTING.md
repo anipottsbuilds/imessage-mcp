@@ -5,9 +5,10 @@ Use synthetic data only. Do not attach or commit Messages databases, WAL files, 
 ## Changes
 
 1. Start from `main` and keep one focused change per commit.
-2. Extend the synthetic fixtures in `tests/fixture.ts`; never use a real database in an automated test.
+2. Extend the synthetic fixture for the behavior under test. Use the shared workflow cases for changes to host behavior.
 3. Run `npm ci` and `npm run verify` (typecheck, unit tests, the end-to-end suite, audit, pack). Before a release the maintainer runs `npm run preflight`, which adds the performance gates, the desktop bundle, and the read-only live parity check against a real archive.
-4. Describe the user-facing behavior and the synthetic coverage in the pull request.
+4. Describe the user-facing behavior and the synthetic coverage in the pull request. Use signed commits, resolve review threads, and pass required CI and security checks on the commit to be merged.
+5. For a release, align the versions in `package.json`, its lockfile, `manifest.json` and `server.json`. Record visible changes in `CHANGELOG.md`. Use the existing tagged workflow and verify npm, the desktop asset and the MCP Registry separately. Keep live parity results on the maintainer’s Mac.
 
 imessage-mcp is read-only. Sending or changing messages or contacts, public HTTP exposure, and fixtures built from real data are out of scope.
 
@@ -16,6 +17,10 @@ imessage-mcp is read-only. Sending or changing messages or contacts, public HTTP
 After building, run `npm pack` and `npm run test:package -- <generated.tgz>` to install the exact npm artifact in a clean temporary directory and run the synthetic stdio/HTTP protocol suite against it. The release workflow does this before publishing; repository-only tests cannot prove that all runtime files are packaged. Set `IMESSAGE_E2E_REQUIRE_BUNDLE=1` after `npm run build:mcpb` to require the desktop artifact checks too.
 
 Set `IMESSAGE_E2E_OLD_NODE_BINARY` to an absolute Node 22 executable path to require the runtime-floor rejection check. An invalid explicit path or a binary that is not Node 22 fails the check.
+
+## Workflow evals
+
+Use the shared synthetic cases for changes to prompts, skills or retrieval behavior. The workflow guide covers protocol checks, the interactive host run and paired comparisons. [Workflow evals](docs/workflow-evals.md)
 
 ## Dependency updates
 
