@@ -397,7 +397,14 @@ export class ToolRuntime {
       // An initial search can arrive before warmup (or with warmup disabled).
       // Prepare its index outside the shared query queue so cheap metadata
       // requests can proceed. Cursor reads and all result work stay queued.
-      if (searchState === "cold" && params.cursor === undefined) result = await local.prepareColdSearch(params);
+      if (searchState === "cold" && params.cursor === undefined) {
+        // Reopening a changed database waits its turn, so it never lands in the
+        // middle of another call.
+        const recovered = this.queue.then(() => local.database.recover());
+        this.queue = recovered;
+        await recovered;
+        result = await local.prepareColdSearch(params);
+      }
       if (!result) {
         const run = this.queue.then(() => local.call(tool, params));
         this.queue = run.catch(() => undefined);
