@@ -44,7 +44,7 @@ Recovery:
 
 ### Limits of unattended maintenance
 
-This removes scheduled personal-token renewal, not every possible owner action. Revoked App keys, changed permissions, failed checks, merge conflicts, and hosting-policy changes can still require intervention. The previous `DEPENDABOT_AUTOMERGE_TOKEN` copies are unused; they are retained only for rollback until separately retired. Reverting to the previous workflow revision also requires a still-valid owner token in both Actions and Dependabot secrets; retaining an expired value does not provide a working rollback.
+Revoked App keys, permission changes, failed checks, merge conflicts and hosting policy changes can require intervention. For a workflow regression, restore the last known good App-based revision and run the recovery checks above. Older workflows that require a personal access token have no supported rollback path.
 
 GitHub can disable scheduled workflows in a public repository after 60 days without repository activity. A disabled schedule cannot monitor or re-enable itself. Check the workflow state when returning after inactivity, re-enable it through GitHub, and dispatch both maintenance workflows manually. See [GitHub's schedule documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule).
 
